@@ -180,6 +180,12 @@ Rails.application.routes.draw do
       # Phase 3 (/check-intent) mounts alongside these.
       get "repository", to: "repositories#show"
       post "ingest", to: "ingests#create"
+      # THE CI-PRODUCED COVERAGE INGEST (SPGD-2152) — the sibling of the route above for the
+      # coverage half of what CI measures. Same credential stance (`sgk_` repository key,
+      # authentication IS the authorization), same `202`-with-counts contract, one different
+      # rule: the report attaches to an ALREADY-INGESTED run named by the body, so a report
+      # whose run is missing answers 404 and nothing here fabricates a run.
+      post "coverage", to: "coverages#create"
       # THE AGENT CREDENTIAL'S INGEST (SPGD-984) — the same action, at an address that NAMES the
       # repository, because an `sga_` key covers a SET and cannot say which repository a run
       # belongs to. A path segment rather than a body key so a refusal decided above the controller
@@ -188,6 +194,14 @@ Rails.application.routes.draw do
       # routes below only for reading order; nothing here collides with them (`ingest` is not a
       # `repositories/:repository_id/<segment>` any of them declares).
       post "repositories/:repository_id/ingest", to: "ingests#create"
+      # THE AGENT CREDENTIAL'S COVERAGE UPLOAD (SPGD-2152) — the same fork the route above
+      # carries, for the sibling endpoint: an `sga_` key covers a SET and cannot say which
+      # repository a report belongs to, so the repository is a PATH SEGMENT here too, and the
+      # gate is the SAME `:runs_ingest` permission the ingest route answers — no new
+      # permission minted for a sibling of the same act. Declared in THIS block beside its
+      # sibling (before the plural-credential routes) on the same reading-order grounds the
+      # ingest note states; `coverage` collides with nothing here.
+      post "repositories/:repository_id/coverage", to: "coverages#create"
 
       # PLURAL, and a different credential from the singular route above — which is the whole
       # reason it is a separate controller rather than an `index` on that one. `/repository`

@@ -25,6 +25,13 @@ class TestRun < ApplicationRecord
   has_many :spec_identities, foreign_key: :last_seen_test_run_id, dependent: :nullify,
                              inverse_of: :last_seen_test_run
   has_many :test_run_shards, dependent: :destroy
+  # The CI-produced coverage reports attached to this run (SPGD-2152) — at most one, and
+  # replaced rather than accumulated on redelivery (`CoverageIngest::ReportRecorder`). Declared so a
+  # `destroy!` of this run (the run-removal paths) takes the report with it in one statement;
+  # the report's file rows are swept by the database (`on_delete: :cascade` on their FK).
+  # `delete_all` rather than `destroy_all` because the model carries no callback a destroy
+  # would run.
+  has_many :coverage_reports, dependent: :delete_all
 
   validates :commit_sha, presence: true
 
