@@ -74,4 +74,79 @@ RSpec.describe "System spec driver error tolerance" do
     expect(result).to eq(:registered)
     expect(attempts).to eq(2)
   end
+
+  # SPGD-2157: Chrome 159 on the CI runner refuses Capybara 3.40's wildcard-origin cookie wipe —
+  # `ChromeDriver#reset!` calls `Storage.clearDataForOrigin(origin: "*")` and the browser answers
+  # "invalid argument: * is not a valid URL" — so every system example with a green body failed
+  # twice at teardown. The reset is exercised against the REAL registered driver with a double
+  # standing in for the browser, the way the recovery example above drives `synchronize` with a
+  # stub node: the gem's reset path runs for real and only the browser's answers are scripted.
+  describe "session reset surviving the browser rejecting the wildcard-origin CDP clear" do
+    let(:cookie_jar) { double("cookie jar") }
+
+    # `bridge` answers the module's `extended` hook, which otherwise reaches into the browser the
+    # moment the specialization lands; `log`/`commands` keep the optional log/display extensions
+    # from extending onto it.
+    let(:bridge) { double("bridge", log: nil, commands: nil) }
+
+    let(:browser) do
+      double("browser",
+             browser: :chrome,
+             window_handles: ["main"],
+             switch_to: double("switch to", window: nil),
+             navigate: double("navigate", to: nil),
+             find_elements: [],
+             capabilities: { "chrome" => { "chromedriverVersion" => "159.0.8154.58" } },
+             manage: cookie_jar,
+             bridge: bridge)
+    end
+
+    # Capybara applies the chrome specialization (and, through it, the fallback module) on the
+    # first real browser start, which these examples never do — applied here instead, the way
+    # that start would. `specialize_driver` is private in Capybara; the override in the driver
+    # keeps that visibility.
+    let(:driver) do
+      tolerant_driver = Capybara.drivers[:headless_chromium].call(nil)
+      tolerant_driver.instance_variable_set(:@browser, browser)
+      tolerant_driver.send(:specialize_driver)
+      tolerant_driver
+    end
+
+    before do
+      allow(cookie_jar).to receive(:delete_all_cookies)
+      allow(browser).to receive(:execute_cdp) do |cmd, **params|
+        if cmd == "Storage.clearDataForOrigin" && params[:origin] == "*"
+          raise Selenium::WebDriver::Error::InvalidArgumentError,
+                "invalid argument: * is not a valid URL"
+        end
+        {}
+      end
+    end
+
+    # @intent: { entity: "System driver error tolerance", action: "reset session after wildcard-origin rejection", behavior: "the browser refusing Capybara's wildcard-origin storage clear falls back to the standard WebDriver cookie delete and the session reset completes without raising", layer: "system" }
+    it "clears the cookies through the standard WebDriver delete and completes the reset" do
+      expect { driver.reset! }.not_to raise_error
+
+      # The genuine gem path ran — this is the exact call the SPGD-2157 runner refused — and the
+      # cookies still ended up cleared, through the endpoint the fallback hands off to.
+      expect(browser).to have_received(:execute_cdp)
+        .with("Storage.clearDataForOrigin", origin: "*", storageTypes: "cookies,local_storage")
+      expect(cookie_jar).to have_received(:delete_all_cookies)
+    end
+
+    # The tolerance must stay scoped to the one call that earns it: a rejection from any other
+    # command is a real driver failure and must surface, taking no cookie-clear side effect with
+    # it on the way out. `send` because the gem keeps `execute_cdp` private — this guards the
+    # rescue's width, so it stays green without the fallback too, and goes red only if the rescue
+    # ever widens past the one call.
+    # @intent: { entity: "System driver error tolerance", action: "propagate unrelated cdp rejection", behavior: "an invalid-argument rejection raised for a command other than the wildcard-origin storage clear is re-raised and no fallback cookie delete runs", layer: "system" }
+    it "re-raises an invalid-argument rejection that is not the wildcard-origin storage clear" do
+      allow(browser).to receive(:execute_cdp)
+        .and_raise(Selenium::WebDriver::Error::InvalidArgumentError, "invalid argument: refused")
+
+      expect { driver.send(:execute_cdp, "Network.clearBrowserCookies") }
+        .to raise_error(Selenium::WebDriver::Error::InvalidArgumentError)
+      expect(cookie_jar).not_to have_received(:delete_all_cookies)
+    end
+  end
 end

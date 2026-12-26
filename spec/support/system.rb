@@ -42,6 +42,11 @@ module SystemSpecBrowser
   end
 end
 
+# The driver-level environment tolerances the system specs have needed, each documented below
+# with the failure that earned its place.
+#
+# ## Detached-node tolerance
+#
 # Capybara already absorbs the ordinary "the page moved under me" races: `Node::Base#synchronize`
 # retries anything in `driver.invalid_element_errors` until `Capybara.default_max_wait_time`, which
 # is why a `StaleElementReferenceError` never reaches an example. This driver widens that list by
@@ -74,9 +79,58 @@ end
 # The cost of the widening is therefore up to `default_max_wait_time` of extra wall-clock on a
 # failure that was going to happen anyway, and the benefit is that a transient detachment resolves
 # on the retry instead of reddening a clean suite.
-class DetachedNodeTolerantDriver < Capybara::Selenium::Driver
+class TolerantChromiumDriver < Capybara::Selenium::Driver
   def invalid_element_errors
     @invalid_element_errors ||= super + [Selenium::WebDriver::Error::UnknownError]
+  end
+
+  # ## Wildcard-origin CDP tolerance
+  #
+  # Chrome 159 — the CI runner's browser as of the SPGD-2157 run — refuses the wildcard origin
+  # that Capybara 3.40's session reset passes to DevTools:
+  #
+  #   Selenium::WebDriver::Error::InvalidArgumentError:
+  #     invalid argument: * is not a valid URL
+  #       (Session info: chrome=159.0.8154.58)
+  #
+  # `ChromeDriver#reset!` clears the previous example's cookies with
+  # `Storage.clearDataForOrigin(origin: "*")` — an all-origins wipe DevTools accepted for years
+  # and now refuses, because a wildcard is not a URL. Unlike the gem's OTHER CDP clear
+  # (`delete_all_cookies`, which rescues into the plain WebDriver delete), this call has no
+  # fallback, so every system example with a green body died at teardown — and died TWICE, once
+  # per teardown hook that calls `Capybara.reset_sessions!` (Capybara's RSpec hook and
+  # rspec-rails' `after_teardown`), which is the doubled failure the SPGD-2157 log shows for all
+  # 20/20 system examples.
+  #
+  # The fallback repeats the gem's own move in `delete_all_cookies`: on a rejection of that one
+  # call, clear the cookies through `browser.manage.delete_all_cookies` — the standard
+  # DeleteAllCookies endpoint, which no chromedriver has stopped supporting. Same guarantee (the
+  # previous example's cookies are gone before the next example starts), no wildcard in the
+  # request. The guard is keyed on the command name and the wildcard argument, never on the error
+  # message, so a chromedriver build that rewords "is not a valid URL" cannot re-break the suite,
+  # and an `InvalidArgumentError` from any other command still propagates.
+  module WildcardOriginCdpFallback
+    private
+
+    def execute_cdp(cmd, params = {})
+      super
+    rescue Selenium::WebDriver::Error::InvalidArgumentError
+      raise unless cmd == "Storage.clearDataForOrigin" && params[:origin] == "*"
+
+      @browser.manage.delete_all_cookies
+    end
+  end
+
+  # Capybara extends the chrome specialization onto the driver INSTANCE the first time a browser
+  # starts (`specialize_driver`), and a module extended onto an object beats the object's class in
+  # the lookup — so an `execute_cdp` defined on this class would be shadowed and never run.
+  # Extending the fallback AFTER the specialization puts it in front of the gem's method instead,
+  # where `super` is the call that raises.
+  private
+
+  def specialize_driver
+    super
+    extend WildcardOriginCdpFallback
   end
 end
 
@@ -91,8 +145,8 @@ Capybara.register_driver :headless_chromium do |app|
   service = Selenium::WebDriver::Service.chrome(path: SystemSpecBrowser::CHROMEDRIVER)
 
   # The tolerant subclass rather than `Capybara::Selenium::Driver` itself — registering the base
-  # class here is exactly how this fix would silently become a no-op.
-  DetachedNodeTolerantDriver.new(app, browser: :chrome, options: options, service: service)
+  # class here is exactly how either tolerance above would silently become a no-op.
+  TolerantChromiumDriver.new(app, browser: :chrome, options: options, service: service)
 end
 
 # Silent so a failing example's output is the failure rather than a page of Puma logging.
