@@ -17,14 +17,59 @@ RSpec.describe "API v1 — the credential seam", type: :request do
   let(:repository_key) { repository.api_keys.create! }
   let(:user_key) { create_user_api_key(user: person) }
 
-  # SPGD-1056: the two bodies the failure path can render, stated once so every example below
+  # SPGD-1056: the bodies the failure path can render, stated once so every example below
   # asserts against the SAME strings. The whole-body `eq` each pin uses doubles as the
   # no-extra-keys assertion — a body that grew a name, an owner, or a timestamp fails these
-  # exactly as a body that lost its message does. The generic body is what every non-revoked
-  # cause has always rendered; the revoked body is the one fork, carrying exactly
-  # `error`/`reason`/`message`.
-  def generic_unauthorized_body
-    { "error" => "unauthorized", "message" => "A valid Bearer API key is required." }
+  # exactly as a body that lost its message does. The generic body is what the fail-closed
+  # empty declaration renders (pinned whole by
+  # `spec/controllers/api/base_controller_spec.rb`); every routed endpoint declares a
+  # credential, so the causes the seam exercises below each carry a `reason:` naming them —
+  # the generic body has no routed door any more, which is why this file pins the
+  # reason-bearing ones.
+  def missing_unauthorized_body
+    {
+      "error" => "unauthorized",
+      "reason" => "missing",
+      "message" =>
+        "No Bearer token was sent. Send the header as Authorization: Bearer <key>; " \
+        "SpecGuard keys start with sgk_, sgu_ or sga_."
+    }
+  end
+
+  def not_a_specguard_key_unauthorized_body
+    {
+      "error" => "unauthorized",
+      "reason" => "not_a_specguard_key",
+      "message" =>
+        "That token is not a SpecGuard key — SpecGuard keys start with sgk_ (repository), " \
+        "sgu_ (personal) or sga_ (agent). Check that the whole key value was copied."
+    }
+  end
+
+  def unrecognized_unauthorized_body
+    {
+      "error" => "unauthorized",
+      "reason" => "unrecognized",
+      "message" =>
+        "This deployment does not recognise that key. Check that SPECGUARD_ENDPOINT points " \
+        "at the deployment that issued it, and that the whole key value was copied."
+    }
+  end
+
+  # The wrong-kind body is endpoint-dependent by design — the sentence is composed from the
+  # endpoint's declaration — so the two phrases that vary are passed in and the sentence shape
+  # is stated here once. `presented` names the kind by its prefix alone (the body never says
+  # whether the key is valid); `accepted` is the endpoint's declared kinds, in declaration
+  # order.
+  def wrong_kind_unauthorized_body(presented:, accepted:)
+    {
+      "error" => "unauthorized",
+      "reason" => "wrong_kind",
+      "message" =>
+        "That token is #{presented}, and this endpoint answers to #{accepted}. " \
+        "Send one of those kinds — if the key works on an endpoint that accepts its kind, " \
+        "it is not the problem here."
+    }
   end
 
   def revoked_unauthorized_body
@@ -99,25 +144,29 @@ RSpec.describe "API v1 — the credential seam", type: :request do
       expect(statements).to be_empty
     end
 
-    # @intent: { entity: "credential seam", action: "refuse an unprefixed token", behavior: "a token with no recognized prefix is refused with zero credential reads on either table", layer: "request" }
+    # @intent: { entity: "credential seam", action: "refuse an unprefixed token", behavior: "a token with no recognized prefix is refused 401 with the not-a-SpecGuard-key body and zero credential reads on either table", layer: "request" }
     it "reads no credential table for a token carrying neither prefix" do
       statements = credential_reads do
         get "/api/v1/repositories", headers: bearer("nonsense-with-no-prefix")
       end
 
       expect(response).to have_http_status(:unauthorized)
+      # The token matches none of the three minted prefixes, so the body can say safely that
+      # it is not a SpecGuard key at all — a fact about the presented value, nothing about any
+      # row.
+      expect(response.parsed_body).to eq(not_a_specguard_key_unauthorized_body)
       expect(statements).to be_empty
     end
 
-    # SPGD-1056's pin on the cause with no token at all: the same prefix-miss door (there is no
-    # token to match any prefix), so the same zero reads — and the generic body, because "no
-    # token" is neither account state nor a revoked row.
-    # @intent: { entity: "credential seam", action: "refuse a headerless request", behavior: "a request with no Authorization header is refused 401 with the generic body and zero credential reads", layer: "request" }
-    it "answers a missing Authorization header with the generic body and no credential read" do
+    # SPGD-1056's pin on the cause with no token at all: the same zero reads the prefix miss
+    # costs, and a body that names the cause — `reason: "missing"` — because "no token" is the
+    # one failure a caller can fix blind, and neither account state nor a revoked row.
+    # @intent: { entity: "credential seam", action: "refuse a headerless request", behavior: "a request with no Authorization header is refused 401 with the missing-token body and zero credential reads", layer: "request" }
+    it "answers a missing Authorization header with the missing-token body and no credential read" do
       statements = credential_reads { get "/api/v1/repositories" }
 
       expect(response).to have_http_status(:unauthorized)
-      expect(response.parsed_body).to eq(generic_unauthorized_body)
+      expect(response.parsed_body).to eq(missing_unauthorized_body)
       expect(statements).to be_empty
     end
 
@@ -153,14 +202,22 @@ RSpec.describe "API v1 — the credential seam", type: :request do
   end
 
   describe "a repository key (`sgk_`) at a user-key endpoint" do
-    # @intent: { entity: "credential seam", action: "refuse a repository key", behavior: "a repository key at the user endpoint answers 401 with the unauthorized JSON error", layer: "request" }
+    # @intent: { entity: "credential seam", action: "refuse a repository key", behavior: "a repository key at the user endpoint answers 401 with the wrong-kind body naming the personal and agent kinds the endpoint accepts", layer: "request" }
     it "is refused by GET /api/v1/repositories with 401" do
       get "/api/v1/repositories", headers: bearer(repository_key.raw_token)
 
       expect(response).to have_http_status(:unauthorized)
-      # The prefix miss keeps the generic body (SPGD-1056): the door knows the key only by its
-      # prefix, and says nothing more — the whole-body pin subsumes the old `error` check.
-      expect(response.parsed_body).to eq(generic_unauthorized_body)
+      # The door knows the key only by its prefix, so the body says exactly what the prefix
+      # licenses — which KIND the token is, and which kinds THIS endpoint accepts, composed
+      # from `/api/v1/repositories`'s own declaration (`accepts_user_credential` AND
+      # `accepts_agent_credential`) — and never whether the key is valid. The whole-body pin
+      # subsumes the old `error` check.
+      expect(response.parsed_body).to eq(
+        wrong_kind_unauthorized_body(
+          presented: "a repository key (sgk_)",
+          accepted: "a personal key (sgu_) or an agent key (sga_)"
+        )
+      )
     end
 
     # The refusal is at the door, before any lookup — so it must not look like a use of the key on
@@ -217,9 +274,10 @@ RSpec.describe "API v1 — the credential seam", type: :request do
       end
 
       expect(response).to have_http_status(:unauthorized)
-      # The miss keeps the generic body: an unknown token reads as an unknown token, the fence
-      # SPGD-1056 states on the branch it does NOT fork.
-      expect(response.parsed_body).to eq(generic_unauthorized_body)
+      # The miss renders `reason: "unrecognized"` — a sentence about the deployment and the
+      # token value, never about account state, which is what keeps a token that was never a
+      # key reading like any other miss.
+      expect(response.parsed_body).to eq(unrecognized_unauthorized_body)
       expect(statements.grep(/FROM "api_keys"/).size).to eq(2)
       expect(statements.grep(/UPDATE "api_keys"/)).to be_empty
       expect(ApiKey.where.not(last_refused_at: nil)).to be_empty
@@ -316,8 +374,9 @@ RSpec.describe "API v1 — the credential seam", type: :request do
       end
 
       expect(response).to have_http_status(:unauthorized)
-      # The miss keeps the generic body — same fence as its sgk_ twin above.
-      expect(response.parsed_body).to eq(generic_unauthorized_body)
+      # The miss renders the unrecognized body — same fence as its sgk_ twin above: account
+      # state stays invisible, the sentence points only at the deployment and the token value.
+      expect(response.parsed_body).to eq(unrecognized_unauthorized_body)
       expect(statements.grep(/FROM "user_api_keys"/).size).to eq(2)
       expect(statements.grep(/UPDATE/)).to be_empty
       expect(UserApiKey.where.not(last_refused_at: nil)).to be_empty
@@ -387,13 +446,20 @@ RSpec.describe "API v1 — the credential seam", type: :request do
     end
   end
   describe "a user key (`sgu_`) at a repository-key endpoint" do
-    # @intent: { entity: "credential seam", action: "refuse a user key at show", behavior: "a user key at the repository endpoint answers 401", layer: "request" }
+    # @intent: { entity: "credential seam", action: "refuse a user key at show", behavior: "a user key at the repository endpoint answers 401 with the wrong-kind body naming the repository kind the endpoint accepts", layer: "request" }
     it "is refused by GET /api/v1/repository with 401" do
       get "/api/v1/repository", headers: bearer(user_key.raw_token)
 
       expect(response).to have_http_status(:unauthorized)
-      # The other direction of the same door, pinned for the same reason (SPGD-1056).
-      expect(response.parsed_body).to eq(generic_unauthorized_body)
+      # The other direction of the same door, pinned for the same reason (SPGD-1056): the body
+      # names the kind presented and the ONE kind this endpoint accepts —
+      # `/api/v1/repository` is `accepts_repository_credential` alone.
+      expect(response.parsed_body).to eq(
+        wrong_kind_unauthorized_body(
+          presented: "a personal key (sgu_)",
+          accepted: "a repository key (sgk_)"
+        )
+      )
     end
 
     # @intent: { entity: "credential seam", action: "refuse a user key at ingest", behavior: "a user key at the ingest endpoint answers 401 before the payload is read", layer: "request" }
@@ -435,9 +501,12 @@ RSpec.describe "API v1 — the credential seam", type: :request do
 
       get "/api/v1/repositories", headers: bearer(user_key.raw_token)
       expect(response).to have_http_status(:unauthorized)
-      # SPGD-1056's fence on the miss branch: the row is NOT revoked, so the probe misses and the
-      # body stays generic — account state is not disclosed to whoever is presenting.
-      expect(response.parsed_body).to eq(generic_unauthorized_body)
+      # SPGD-1056's fence on the miss branch, held on the new body: the row is NOT revoked, so
+      # the probe misses and the body is the unrecognized one — asserted equal to the SAME
+      # body the unknown-`sgu_` example above pins, which is the byte-identity the fence asks
+      # for: a live key refused for account state must read exactly like a token that was
+      # never a key, and account state stays undisclosed to whoever is presenting.
+      expect(response.parsed_body).to eq(unrecognized_unauthorized_body)
     end
   end
 

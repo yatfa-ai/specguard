@@ -161,12 +161,35 @@ class Api::BaseController < ActionController::API
     return render_unauthorized if credentials.empty?
 
     token = bearer_token
+    # "No token" is the one cause a caller can fix blind — send the header — so it is named,
+    # rather than folded into a generic body that leaves them guessing which of several things
+    # went wrong.
+    if token.blank?
+      return render_unauthorized(reason: "missing", message: MISSING_TOKEN_MESSAGE)
+    end
+
     # The prefix decides WHICH table before any of them is read — and, on a mismatch, that no
     # table is read at all. With more than one accepted credential this is a scan over the
     # DECLARATION, not over the database: the prefixes are same-length and mutually exclusive
     # (see `accepted_credentials`), so at most one class matches and the scan reads nothing.
-    credential = credentials.find { |klass| token&.start_with?(klass::TOKEN_PREFIX) }
-    return render_unauthorized unless credential
+    credential = credentials.find { |klass| token.start_with?(klass::TOKEN_PREFIX) }
+
+    unless credential
+      # The prefix missed this endpoint's declaration, and the miss has two causes a caller
+      # tells apart differently: a token that is not a SpecGuard key at all, and a key of a
+      # KIND this endpoint does not take. `token_kind` classifies in memory — a scan over the
+      # three minted classes' constants, the same three-member list
+      # `attribute_refused_revocation` guards with — so this path reads no table either, and
+      # the zero-read claim the seam spec pins on the prefix miss survives the disclosure.
+      kind = token_kind(token)
+      if kind
+        return render_unauthorized(reason: "wrong_kind", message: wrong_kind_message(kind))
+      end
+
+      return render_unauthorized(
+        reason: "not_a_specguard_key", message: NOT_A_SPECGUARD_KEY_MESSAGE
+      )
+    end
 
     @current_api_key = credential.authenticate(token)
     if @current_api_key.nil?
@@ -174,27 +197,54 @@ class Api::BaseController < ActionController::API
       # has already paid for it: the digest resolved a REVOKED row, and only someone presenting
       # the exact token can land on that hit (the lookup runs on the digest they carried). So
       # tell the holder what the platform already knows and what to do about it — "revoked"
-      # forks to mint-a-replacement, the opposite remedy from "fix the token value" a generic
-      # 401 leaves them guessing at. `specguard-ruby` renders this `message` into the CI
-      # failure line with zero client changes; the MCP bridge and direct consumers read the
-      # body raw.
+      # forks to mint-a-replacement, the opposite remedy from the unrecognized sentence the
+      # same nil resolves to when the digest misses. `specguard-ruby` renders this `message`
+      # into the CI failure line with zero client changes; the MCP bridge and direct consumers
+      # read the body raw.
       #
       # The miss — a token that was never a key, or a live key refused for ACCOUNT state (an
-      # archived owner) — falls through to the generic body, byte-identical to every other 401
-      # this class issues: an unknown token must keep reading as an unknown token, and account
-      # state must not be disclosed to whoever is presenting. `error:` stays "unauthorized" on
-      # both branches (machine consumers branch on it); the revoked body carries no row
-      # metadata — no name, no owner, no timestamp.
+      # archived owner) — renders `reason: "unrecognized"`, whose sentence is composed to hold
+      # for BOTH: it points at the deployment that issued the key and at the token value, and
+      # never at account state, so an unknown token and an archived-owner refusal stay
+      # indistinguishable to whoever is presenting. `error:` stays "unauthorized" on both
+      # branches (machine consumers branch on it); neither body carries row metadata — no
+      # name, no owner, no timestamp.
       if attribute_refused_revocation(token, credential)
         render_unauthorized(reason: "revoked", message: REVOKED_CREDENTIAL_MESSAGE)
       else
-        render_unauthorized
+        render_unauthorized(reason: "unrecognized", message: UNRECOGNIZED_CREDENTIAL_MESSAGE)
       end
       return
     end
 
     bind_principal
     @current_api_key.touch_last_used!
+  end
+
+  # The kind of credential a token's prefix names, among the three the platform mints — or nil
+  # when the prefix matches none of them. An in-memory scan over the three classes' constants,
+  # never a table read: it runs only on the prefix-miss path, to tell "a KIND this endpoint does
+  # not take" from "not a SpecGuard key at all", and the same-length/mutually-exclusive
+  # discipline (see `accepted_credentials`) guarantees at most one match. The three-member list
+  # is the same one `attribute_refused_revocation` guards with; a fourth credential kind joins
+  # both lists or neither.
+  def token_kind(token)
+    [ApiKey, UserApiKey, AgentApiKey].find { |klass| token.start_with?(klass::TOKEN_PREFIX) }
+  end
+
+  # The wrong-kind sentence, composed from the DECLARATION — `accepted_credentials` through
+  # `CREDENTIAL_KIND_LABELS` — so an endpoint that accepts two kinds names exactly those two and
+  # an endpoint that accepts one names exactly that one. The kind presented is named by its
+  # prefix alone: the sentence says what the token IS, never whether it is valid, and it ends
+  # with the guidance the cause is owed — use one of the kinds listed, and if the key works on
+  # an endpoint that accepts its kind, it is not the problem here.
+  def wrong_kind_message(presented_kind)
+    presented = CREDENTIAL_KIND_LABELS.fetch(presented_kind)
+    accepted = self.class.accepted_credentials.map { |klass| CREDENTIAL_KIND_LABELS.fetch(klass) }
+
+    "That token is #{presented}, and this endpoint answers to #{accepted.join(' or ')}. " \
+      "Send one of those kinds — if the key works on an endpoint that accepts its kind, " \
+      "it is not the problem here."
   end
 
   # THE ONE 401 THE PLATFORM OWNS A ROW FOR — and the only write on the failure path.
@@ -359,19 +409,50 @@ class Api::BaseController < ActionController::API
   REVOKED_CREDENTIAL_MESSAGE =
     "This API key has been revoked. Mint a replacement key and update whatever presents this one."
 
-  # The 401 body's generic shape, and the ONE branch allowed to differ from it. The defaults are
-  # today's generic body byte-for-byte — every non-revoked 401 (fail-closed empty declaration,
-  # prefix miss, authenticate-nil miss) renders exactly what it always rendered, and the generic
-  # message is pinned by `credential_seam_spec.rb` so a future widening cannot silently narrow
-  # the disclosure.
+  # The three reason-bearing sentences a prefix or digest miss can render, and the prefix → label
+  # map `wrong_kind_message` composes from. Each names its cause and ends with the next step,
+  # and none of them names a row: the caller is unauthenticated by definition. The kind labels
+  # cover the three minted credentials — the same three-member list `token_kind` and
+  # `attribute_refused_revocation` walk — so `fetch` fails loudly rather than renders a blank
+  # if a fourth kind is ever added without its label.
+  MISSING_TOKEN_MESSAGE =
+    "No Bearer token was sent. Send the header as Authorization: Bearer <key>; " \
+    "SpecGuard keys start with sgk_, sgu_ or sga_."
+
+  NOT_A_SPECGUARD_KEY_MESSAGE =
+    "That token is not a SpecGuard key — SpecGuard keys start with sgk_ (repository), " \
+    "sgu_ (personal) or sga_ (agent). Check that the whole key value was copied."
+
+  # The miss sentence, and the fence it is composed under: a token that was never a key and a
+  # live key refused for ACCOUNT state (an archived owner) resolve to the same nil from
+  # `authenticate`, and this sentence must serve both — it points at the deployment and at the
+  # token value, never at account state, so whoever is presenting learns nothing about whether
+  # their key belongs to someone whose account has moved on.
+  UNRECOGNIZED_CREDENTIAL_MESSAGE =
+    "This deployment does not recognise that key. Check that SPECGUARD_ENDPOINT points at " \
+    "the deployment that issued it, and that the whole key value was copied."
+
+  CREDENTIAL_KIND_LABELS = {
+    ApiKey => "a repository key (sgk_)",
+    UserApiKey => "a personal key (sgu_)",
+    AgentApiKey => "an agent key (sga_)"
+  }.freeze
+
+  # The 401 body's shape: `error`, an optional `reason`, `message`. The generic body — the
+  # defaults — is what the fail-closed empty declaration renders, byte-for-byte what a 401 has
+  # always rendered, and pinned whole by `spec/controllers/api/base_controller_spec.rb` so a
+  # future widening cannot silently narrow that disclosure: a misconfiguration must not be
+  # distinguishable from a bad key by anyone holding one. Every OTHER cause this class issues
+  # passes both a `reason:` and its own sentence — `missing`, `not_a_specguard_key`,
+  # `wrong_kind`, `unrecognized`, `revoked` — each composed to name the cause and end with the
+  # next step, and each derived from the declaration or the presented token's prefix rather
+  # than from any table the request did not already pay for.
   #
-  # The revoked branch (the only caller passing `reason:`) adds the one bit the probe's resolved
-  # row licenses and nothing more. `error:` stays `"unauthorized"` on every branch — machine
-  # consumers branch on it — and `reason: "revoked"` is the machine-readable half of the same
-  # fact `message` states for a human. The body carries no row metadata in either shape: the
-  # caller is unauthenticated by definition, and the revoked caller has learned all they get to
-  # learn — that this digest names a revoked credential (the industry-standard disclosure; RFC
-  # 6750's `invalid_token` is the same shape).
+  # `error:` stays `"unauthorized"` on every branch — machine consumers branch on it — and a
+  # reason-bearing body carries no row metadata in either shape: the caller is unauthenticated
+  # by definition, and the revoked caller has learned all they get to learn — that this digest
+  # names a revoked credential (the industry-standard disclosure; RFC 6750's `invalid_token` is
+  # the same shape).
   def render_unauthorized(message: "A valid Bearer API key is required.", reason: nil)
     body = { error: "unauthorized" }
     body[:reason] = reason if reason
