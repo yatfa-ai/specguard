@@ -41,6 +41,15 @@ module CoverageIngest
   # so the mapping is lossless. Widening the contract to accept `"ignored"` is a deliberate
   # change for a deliberate slice, not something this validator grows quietly.
   #
+  # What the accepted form can never carry, stated as the finding it is: a NULL `branches`
+  # value. Both formatters named above omit the key entirely for a file with no branch data
+  # (`SimpleCov::Formatter::JSONFormatter#call` merges the branch section only under
+  # `SimpleCov.branch_coverage?`; `SimpleCovJSONFormatter::SourceFileFormatter#format` branches
+  # on the same predicate), so `"branches": null` on the wire is a hand-rolled serialisation
+  # bug and is REFUSED with a named message — not read as the absence that a bare `null` in
+  # Ruby or JavaScript is so easy to serialise by accident. Key-absent stays the one way to
+  # say "no branch data", and it stores NULL columns (never 0).
+  #
   # A report with zero files (`coverage: {}`) is valid: an honest empty report stores the
   # header and no file rows.
   class Payload
@@ -225,6 +234,18 @@ module CoverageIngest
       end
     end
 
+    # Records one refusal message and returns nil — THE ONLY way a validator helper in this
+    # class may express "malformed". A bare nil from a helper is reserved for ABSENT data,
+    # and the two meanings once shared a return path: a `"branches": null` entry returned
+    # nil without recording anything, its whole file vanished from the report, and the
+    # endpoint still answered 202 (SPGD-2152 audit). Routing every refusal through this
+    # helper keeps the meanings mechanically apart — a nil that names no recorded error
+    # cannot be written, because every nil a helper hands back flows through here first.
+    def refuse(message)
+      @errors << message
+      nil
+    end
+
     # One source path, validated and normalised. The normalisation is deliberately shallow —
     # collapse empty segments (`//`), drop `.` segments, drop a trailing slash — because the
     # ONLY thing it is for is making duplicates recognisable: two raw spellings of one path
@@ -236,40 +257,38 @@ module CoverageIngest
     # accept something the client did not mean.
     #
     # @return [String, nil] the normalised path, or nil when the entry is unusable (the error
-    #   has already been recorded).
+    #   has already been recorded — every nil from a validator flows through {#refuse}).
     def validate_source_path(raw_path)
       return flag_at(raw_path, "must be a non-empty string path") unless raw_path.is_a?(String) && raw_path.present?
 
       safe_path = nul_safe(raw_path)
       if raw_path.start_with?("/")
-        @errors << "coverage[#{safe_path}]: must be a repo-relative path, not an absolute one"
-        return nil
+        return refuse("coverage[#{safe_path}]: must be a repo-relative path, not an absolute one")
       end
 
       if raw_path.split("/").include?("..")
-        @errors << "coverage[#{safe_path}]: must not contain a `..` segment"
-        return nil
+        return refuse("coverage[#{safe_path}]: must not contain a `..` segment")
       end
 
       path = raw_path.split("/").reject { |segment| segment.empty? || segment == "." }.join("/")
       if path.empty?
-        @errors << "coverage[#{safe_path}]: must name a source file"
-        return nil
+        return refuse("coverage[#{safe_path}]: must name a source file")
       end
 
       if path.bytesize > MAX_INDEXED_STRING_BYTES
-        @errors << "coverage[#{safe_path}]: path must be at most #{MAX_INDEXED_STRING_BYTES} bytes " \
-                   "(got #{path.bytesize})"
-        return nil
+        return refuse("coverage[#{safe_path}]: path must be at most #{MAX_INDEXED_STRING_BYTES} bytes " \
+                      "(got #{path.bytesize})")
       end
 
       path
     end
 
-    # One file's counts, or nil when the file is malformed (the errors are already recorded).
-    # The `branches` key's ABSENCE is decided HERE, before the branch validator runs — that
-    # validator's nil return means "malformed", and conflating it with "absent" would drop
-    # every branch-less file from the report.
+    # One file's counts, or nil when the file is malformed. A nil from here ALWAYS has an
+    # error recorded behind it (every nil the helpers return flows through {#refuse}), so
+    # the caller can skip an entry on nil without a second check. The `branches` key's
+    # ABSENCE is decided HERE, before the branch validator runs, so "no branches key" and
+    # "branches value refused" stay two different answers: absence reaches the branch
+    # validator never, and null is refused, not read as absence.
     # @return [Hash, nil]
     def validate_file(raw_path, content, path)
       return flag_at(raw_path, "must be an object with a `lines` array") unless content.is_a?(Hash)
@@ -301,19 +320,24 @@ module CoverageIngest
     # index and the exact value and the client fixes the class of problem, not N instances of
     # it. Everything ACROSS files is still collected — each malformed file contributes its own
     # named error, and the rest of the report validates on.
+    #
+    # One munging caveat stated rather than discovered: a JSON body's arrays pass through
+    # Rails' `deep_munge`, which strips null entries before the validator sees them
+    # (`[null, null, 1, "x"]` arrives as `[1, "x"]`), so an index in these messages names
+    # the COMPACTED position, not the one the client sent. The counts are unaffected — a
+    # null entry was never a counted line — and the same munging is why a `branches` array
+    # whose only entries were nulls arrives as an empty array and stores measured zeros.
     def validate_lines(lines, raw_path)
       unless lines.is_a?(Array)
-        @errors << "coverage[#{nul_safe(raw_path)}]: lines is required and must be an array " \
-                   "of null or non-negative integer hit counts"
-        return nil
+        return refuse("coverage[#{nul_safe(raw_path)}]: lines is required and must be an array " \
+                      "of null or non-negative integer hit counts")
       end
 
       lines.each_with_index do |entry, i|
         next if entry.nil? || (entry.is_a?(Integer) && entry >= 0)
 
-        @errors << "coverage[#{nul_safe(raw_path)}].lines[#{i}]: must be null or a non-negative " \
-                   "integer hit count (got #{entry.inspect})"
-        return nil
+        return refuse("coverage[#{nul_safe(raw_path)}].lines[#{i}]: must be null or a non-negative " \
+                      "integer hit count (got #{entry.inspect})")
       end
 
       lines
@@ -327,32 +351,43 @@ module CoverageIngest
     # accepted, so a client piping the wrong SimpleCov artefact learns the rule and not just
     # the error.
     #
-    # @return [Array<Integer>, nil] each branch's `coverage` hit count, or nil when malformed.
+    # `"branches": null` is REFUSED rather than read as absent, deliberately: neither
+    # SimpleCov formatter that emits the accepted form ever writes a null there — both omit
+    # the key entirely when branch coverage is disabled (verified against SimpleCov 1.4's
+    # built-in `SimpleCov::Formatter::JSONFormatter` and `simplecov_json_formatter` 0.1.4,
+    # SPGD-2152) — so a null is a hand-rolled serialisation bug, not a form the wire can
+    # legitimately carry, and the honest answers are a named refusal here and key-absence
+    # meaning NULL columns. Reading null as absent would let a client whose serialiser
+    # dropped real branch data lose it silently behind a 202 — the defect class
+    # {#refuse} exists to make unwritable.
+    #
+    # @return [Array<Integer>, nil] each branch's `coverage` hit count, or nil when malformed
+    #   (with the error recorded — see {#refuse}).
     def validate_branches(branches, raw_path)
-      # Unreachable through `validate_file` (absence is decided there); kept so a future
-      # caller cannot mistake nil-for-absent — nil here means MALFORMED.
-      return nil if branches.nil?
-
       unless branches.is_a?(Array)
-        @errors << "coverage[#{nul_safe(raw_path)}]: branches must be an array of objects each " \
-                   "carrying a `coverage` integer when present (got a " \
-                   "#{branches.class.name.downcase} — this endpoint accepts the coverage " \
-                   "formatter's form, not SimpleCov's raw .resultset.json form)"
-        return nil
+        message =
+          if branches.nil?
+            "coverage[#{nul_safe(raw_path)}]: branches must be an array when present " \
+            "(got null) — omit the key entirely to report a file with no branch data"
+          else
+            "coverage[#{nul_safe(raw_path)}]: branches must be an array of objects each " \
+            "carrying a `coverage` integer when present (got a " \
+            "#{branches.class.name.downcase} — this endpoint accepts the coverage " \
+            "formatter's form, not SimpleCov's raw .resultset.json form)"
+          end
+        return refuse(message)
       end
 
       coverages = branches.map.with_index do |branch, i|
         unless branch.is_a?(Hash)
-          @errors << "coverage[#{nul_safe(raw_path)}].branches[#{i}]: must be an object"
-          return nil
+          return refuse("coverage[#{nul_safe(raw_path)}].branches[#{i}]: must be an object")
         end
 
         coverage = branch["coverage"]
         next coverage if coverage.is_a?(Integer) && coverage >= 0
 
-        @errors << "coverage[#{nul_safe(raw_path)}].branches[#{i}]: coverage is required and must be " \
-                   "a non-negative integer hit count (got #{coverage.inspect})"
-        return nil
+        return refuse("coverage[#{nul_safe(raw_path)}].branches[#{i}]: coverage is required and must be " \
+                      "a non-negative integer hit count (got #{coverage.inspect})")
       end
 
       coverages
@@ -360,10 +395,12 @@ module CoverageIngest
 
     # Names the offending entry when the path itself is unusable — there is no path to quote,
     # so the entry's position stands in. Kept beside the path-bearing labels so every error
-    # on one file shares a prefix a client can group by.
+    # on one file shares a prefix a client can group by. Returns nil like every refusal
+    # ({#refuse}), never the errors array — a truthy return here would flow onward as a
+    # "validated path".
     def flag_at(raw_path, message)
       label = raw_path.is_a?(String) ? "coverage[#{nul_safe(raw_path)}]" : "coverage"
-      @errors << "#{label}: #{message}"
+      refuse("#{label}: #{message}")
     end
   end
 end

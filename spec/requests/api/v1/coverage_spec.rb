@@ -345,6 +345,24 @@ RSpec.describe "POST /api/v1/coverage", type: :request do
       )
     end
 
+    # `"branches": null` is refused, NOT silently dropped behind a 202 — the defect this
+    # suite once shipped, where the key's presence steered the entry into a validator whose
+    # bare-nil return recorded nothing. Neither SimpleCov JSON formatter emits a null there
+    # (both omit the key when branch coverage is disabled), so the refusal costs a real
+    # client nothing and names the omit-the-key remedy.
+    # @intent: { entity: "POST /api/v1/coverage", action: "refuse a null branches value", behavior: "a branches key carried as null is refused naming the path and the omit-the-key remedy, and no rows are stored", layer: "request" }
+    it "refuses a null branches value instead of dropping the file behind a 202" do
+      expect {
+        expect_named_refusal(
+          coverage_report(files: {
+                            "app/models/user.rb" => { "lines" => [1, 0], "branches" => nil },
+                            "app/models/post.rb" => file(lines: [1])
+                          }),
+          "coverage[app/models/user.rb]", "branches must be an array", "got null", "omit the key"
+        )
+      }.to change(CoverageFileTotal, :count).by(0)
+    end
+
     # @intent: { entity: "POST /api/v1/coverage", action: "refuse a report above the file cap", behavior: "a report naming more files than the stated cap is refused naming the cap", layer: "request" }
     it "refuses a report above the stated file cap" do
       files = (CoverageIngest::Payload::MAX_FILES + 1).times.index_with do |i|
