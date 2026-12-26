@@ -52,6 +52,19 @@ class Repository < ApplicationRecord
   # because the volume is a row per test in the repository — 20,000 at the design point — and there
   # is no callback on the model that a destroy would run.
   has_many :spec_identities, dependent: :delete_all
+  # The source-file coverage totals of this repository's coverage reports (SPGD-2152).
+  # `coverage_file_totals.repository_id` is denormalised, so the rows hang off both the
+  # repository and their report — declared BEFORE `coverage_reports` for the same reason
+  # `spec_observations` is declared before `test_runs`: a repository destroy then clears them
+  # in one statement per repository instead of one per report. `delete_all` for the volume
+  # rule every cascade on this model carries, and there is no callback on the model a destroy
+  # would run.
+  has_many :coverage_file_totals, dependent: :delete_all
+  # The coverage reports themselves — at most one per run, replaced rather than accumulated.
+  # Declared beside the leg above and ahead of `test_runs`, so the same one-statement rule
+  # holds for the headers too; the file rows follow their report at the database
+  # (`on_delete: :cascade`).
+  has_many :coverage_reports, dependent: :delete_all
   has_many :test_runs, dependent: :destroy
   has_many :spec_intents, dependent: :destroy
   # The refused half of the same delivery stream `test_runs` holds the accepted half of. Bounded by

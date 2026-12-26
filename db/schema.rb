@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_10_17_030000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_26_040000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "vector"
@@ -44,6 +44,28 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_17_030000) do
     t.index ["created_by_user_id"], name: "index_api_keys_on_created_by_user_id"
     t.index ["repository_id"], name: "index_api_keys_on_repository_id"
     t.index ["token_digest"], name: "index_api_keys_on_token_digest", unique: true
+  end
+
+  create_table "coverage_file_totals", force: :cascade do |t|
+    t.bigint "coverage_report_id", null: false
+    t.bigint "repository_id", null: false
+    t.string "source_path", null: false
+    t.integer "lines_relevant", null: false
+    t.integer "lines_covered", null: false
+    t.integer "branches_total"
+    t.integer "branches_covered"
+    t.index ["coverage_report_id", "source_path"], name: "index_coverage_file_totals_on_report_and_source_path", unique: true
+    t.index ["coverage_report_id"], name: "index_coverage_file_totals_on_coverage_report_id"
+    t.index ["repository_id"], name: "index_coverage_file_totals_on_repository_id"
+  end
+
+  create_table "coverage_reports", force: :cascade do |t|
+    t.bigint "test_run_id", null: false
+    t.bigint "repository_id", null: false
+    t.string "commit_sha", null: false
+    t.datetime "received_at", null: false
+    t.index ["repository_id"], name: "index_coverage_reports_on_repository_id"
+    t.index ["test_run_id"], name: "index_coverage_reports_on_test_run_id", unique: true
   end
 
   create_table "embedding_cache_entries", force: :cascade do |t|
@@ -382,6 +404,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_17_030000) do
   add_foreign_key "agent_api_keys", "users"
   add_foreign_key "api_keys", "repositories"
   add_foreign_key "api_keys", "users", column: "created_by_user_id"
+  add_foreign_key "coverage_file_totals", "coverage_reports", on_delete: :cascade
+  add_foreign_key "coverage_file_totals", "repositories"
+  add_foreign_key "coverage_reports", "repositories"
+  add_foreign_key "coverage_reports", "test_runs"
   add_foreign_key "github_installations", "users"
   add_foreign_key "github_registration_grants", "users"
   add_foreign_key "ingest_rejections", "repositories"
