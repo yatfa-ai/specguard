@@ -1007,10 +1007,17 @@ specguard-lint: checked 3 @intent annotations, 1 malformed</pre>
           </tr>
           <tr>
             <td class="px-3 py-2 font-mono text-xs text-app-content">401</td>
-            <td class="px-3 py-2 font-mono text-xs text-app-content-secondary break-all">{"error":"unauthorized","message":"A valid Bearer API key is required."}</td>
+            <td class="px-3 py-2 font-mono text-xs text-app-content-secondary break-all">{"error":"unauthorized","reason":"missing","message":"No Bearer token was sent. Send the header as Authorization: Bearer &lt;key&gt;; SpecGuard keys start with sgk_, sgu_ or sga_."}</td>
             <td class="px-3 py-2 text-app-content-secondary">
-              The key was missing, malformed, revoked or rotated. No detail about which, and nothing
-              is recorded against the repository — there is no repository to record it against.
+              The request was refused, and <code>reason</code> names the cause:
+              <code>missing</code> (no Bearer token sent),
+              <code>not_a_specguard_key</code> (the token is not a SpecGuard key — check the
+              whole value was copied), <code>wrong_kind</code> (a key of a kind this endpoint
+              does not accept — the message names the kinds it does),
+              <code>unrecognized</code> (this deployment does not recognise the key — check
+              <code>SPECGUARD_ENDPOINT</code> points at the deployment that issued it) or
+              <code>revoked</code> (the key was revoked — mint a replacement). Nothing is
+              recorded against the repository — there is no repository to record it against.
             </td>
           </tr>
           <tr>
