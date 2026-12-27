@@ -57,4 +57,53 @@ class CoverageReport < ApplicationRecord
       branches_covered: branch_rows.empty? ? nil : branch_rows.sum(&:branches_covered)
     }
   end
+
+  # The {#totals} aggregate for MANY runs in ONE grouped read — `{test_run_id => {commit_sha:,
+  # received_at:, files:, lines_relevant:, lines_covered:, branches_total:, branches_covered:}}`,
+  # each value what {#totals} answers over that run's own report. The history window's read
+  # (`ShardCountPreloading#preload_coverage_totals` primes it across the whole window), which
+  # serves one run's totals per row and so pays ONE statement for the series instead of one
+  # lookup and one aggregation per row.
+  #
+  # ONE LEFT JOIN and ONE GROUP BY. The file rows ride in, so a report with no files keeps its
+  # group: `files` is `COUNT` over the joined rows (which never counts the nulls of an empty
+  # join), the two line operands are `COALESCE(SUM(...), 0)` — an empty report
+  # (`CoverageIngest::Payload` accepts `coverage: {}`) measures an empty report, files 0 and
+  # lines 0 — and the branch pair rides PLAIN `SUM`, on the same rule {#totals} states one
+  # grain down: SQL skips NULLs and answers NULL over a group whose every value is NULL, which
+  # is exactly "no file of this report carried branch data", a different fact from zero. A file
+  # that measured branches and found none contributes a real 0; a silent neighbour contributes
+  # nothing. This statement and {#totals} cannot disagree over the same rows, and the equality
+  # is pinned in spec, not argued.
+  #
+  # `commit_sha` (what the report CLAIMED it measured — never substituted from the run) and
+  # `received_at` (the newest delivery's instant) are columns of the grouped table itself, so
+  # they ride the same statement as the operands; grouping by the primary key is what makes
+  # that legal. A run with no report has no row and is ABSENT from the result — NIL for the
+  # caller (`TestRun#preload_coverage_totals` primes nil), the same "no report, no coverage"
+  # rule the `coverage` readers follow; never a zeroed block. Empty ids ⇒ `{}` with no query.
+  #
+  # Scoped by the run ids handed in, and that scope is already repository-scoped: every id
+  # comes from one repository's window, each report names exactly one run through the unique
+  # `test_run_id` index, and another repository's report names none of them.
+  def self.totals_for(test_run_ids)
+    return {} if test_run_ids.blank?
+
+    where(test_run_id: test_run_ids)
+      .left_joins(:coverage_file_totals)
+      .group(:id)
+      .pluck(:test_run_id, :commit_sha, :received_at,
+             Arel.sql("COUNT(coverage_file_totals.id)"),
+             Arel.sql("COALESCE(SUM(coverage_file_totals.lines_relevant), 0)"),
+             Arel.sql("COALESCE(SUM(coverage_file_totals.lines_covered), 0)"),
+             Arel.sql("SUM(coverage_file_totals.branches_total)"),
+             Arel.sql("SUM(coverage_file_totals.branches_covered)"))
+      .to_h do |test_run_id, commit_sha, received_at, files, lines_relevant, lines_covered,
+               branches_total, branches_covered|
+        [test_run_id, { commit_sha: commit_sha, received_at: received_at,
+                        files: files, lines_relevant: lines_relevant,
+                        lines_covered: lines_covered,
+                        branches_total: branches_total, branches_covered: branches_covered }]
+      end
+  end
 end

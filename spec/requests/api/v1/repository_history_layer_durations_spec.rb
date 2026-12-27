@@ -96,10 +96,11 @@ RSpec.describe "GET /api/v1/repository — history[].layer_durations", type: :re
 
       expect(keys.uniq.length).to eq(1)
       # SPGD-2014 appended `id` after `layer_durations`, on that key's own append-last rule — the
-      # assertion grows by the appended key rather than being rewritten.
+      # assertion grows by the appended key rather than being rewritten; SPGD-2167 appended
+      # `coverage` after `id` on the same rule.
       expect(keys.first).to eq(
         %w[commit_sha branch total_specs annotated_specs annotated_ratio duration_seconds shard_count
-           timed_shard_count suite_size_measured ingested_at layer_counts layer_durations id]
+           timed_shard_count suite_size_measured ingested_at layer_counts layer_durations id coverage]
       )
     end
 

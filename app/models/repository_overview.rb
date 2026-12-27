@@ -1314,8 +1314,9 @@ class RepositoryOverview
       # whose `shard_count` / `timed_shard_count` differ. Primed with `layer_counts` by the ONE grouped read
       # in `history_runs`, so it costs nothing per row.
       layer_durations: run.layer_durations,
-      # THE RUN'S DURABLE HANDLE (SPGD-2014), appended LAST so every earlier key keeps its position —
-      # the same number `latest_run.id` serves when the row IS the latest run (the identity the
+      # THE RUN'S DURABLE HANDLE (SPGD-2014), appended after `layer_durations` on that key's own
+      # append-last rule, and followed since by `coverage` on the same rule — the same number
+      # `latest_run.id` serves when the row IS the latest run (the identity the
       # ordering preserves), and the only handle `DELETE /api/v1/repositories/:repository_id/runs/:id`
       # accepts. A commit_sha deliberately is not this handle: one sha can name several runs of one
       # repository, which is why the console anchored pages on `?run=<id>` rather than on the sha.
@@ -1323,8 +1324,44 @@ class RepositoryOverview
       # Serving it is also what flips `history_window.tie_break_served` to `true`: the window's
       # ordering is `(ingested_at, id) DESC` and both terms now ride every row, so a client can
       # reproduce the order from the fields it holds instead of taking the array's order on faith.
-      id: run.id
+      id: run.id,
+      # THE RUN'S OWN STORED COVERAGE TOTALS — the report CI POSTed to `/api/v1/coverage` for
+      # this run (SPGD-2152 stores it, `latest_run.coverage` serves one run), which makes the
+      # figure a SERIES here: every row carries its own run's measurement or its own gap, the
+      # series no single-run key and no two-endpoint growth block can serve. Exactly the
+      # operands `latest_run.coverage.totals` serves for the same run, flat beside the
+      # provenance a series needs to state its rows with: `commit_sha` is what the report
+      # CLAIMED it measured (the run's own sha can legitimately differ on the `ci_run_id`
+      # path) and `received_at` is the newest delivery's instant. Operands only: no percentage,
+      # no delta, no verdict — CI measured, SpecGuard stored, and a rate would assert code
+      # coverage this endpoint never measured.
+      #
+      # PER-RUN PROVENANCE ONLY. `null` — the key present, never a zeroed block — when the run
+      # has no report: a run CI has not (yet) measured carries no coverage, gaps stay gaps, and
+      # an older run's report never attaches to it, so the series can honestly show rows where
+      # only some runs are measured. Differencing rule: differing `files` between two rows
+      # means CI measured different source sets, so compare `files` and the `lines_relevant`
+      # denominator before reading anything off `lines_covered`. A redelivered report REPLACES
+      # the earlier one (`CoverageIngest::ReportRecorder`'s replace contract), so a row shows
+      # the newest delivery — never an accumulation of two.
+      #
+      # The branch pair is `null` when NO file of the report carried branch data; a file that
+      # measured branches and found none contributes a real 0 — the same rule
+      # `CoverageReport#totals` states and `latest_run.coverage` serves. Primed for the whole
+      # window by the ONE grouped `coverage_reports` read (`preload_coverage_totals`), so it
+      # costs nothing per row; appended after `id` — the last key before it — so every earlier
+      # key keeps its position, the rule every key appended to this row has followed.
+      coverage: serialized_history_coverage(run)
     }
+  end
+
+  # The history row's `coverage` value: the run's primed totals with `received_at` rendered
+  # ISO8601 — `Hash#merge` replaces an existing key in place, so the served key order stays the
+  # provenance pair first and the operands after — and a run without a report keeps its NIL
+  # untouched.
+  def serialized_history_coverage(run)
+    totals = run.coverage_totals
+    totals&.merge(received_at: totals[:received_at]&.utc&.iso8601)
   end
 
   # `Repository#recent_test_runs`' ordering, REUSED and never re-sorted. It is documented there as
@@ -1356,6 +1393,10 @@ class RepositoryOverview
   # per-layer FILTER aggregates), independent of the window size — it is not one aggregate per row.
   # A run with no per-example rows is primed NIL on both.
   #
+  # And ONE MORE primes each row's stored coverage totals (`preload_coverage_totals`: a single
+  # grouped `coverage_reports` read over the same ids, `CoverageReport.totals_for`) — the `coverage`
+  # key on every row, one statement whatever the window's size. A run with no report is primed NIL.
+  #
   # ONE window read, memoized, and its ORIENTATION IS THE QUERY'S: `recent_test_runs` orders
   # `(created_at, id) DESC` — newest first — so the rows are wrapped `RunWindow.newest_first` and
   # that fact travels with the object. Every reader below asks the window for the end it needs
@@ -1364,9 +1405,11 @@ class RepositoryOverview
   # this array points.
   def history_runs
     @history_runs ||= RunWindow.newest_first(
-      preload_layer_mix(
-        preload_shard_counts(
-          repository.recent_test_runs(limit: history_limit, branch: requested_branch).to_a
+      preload_coverage_totals(
+        preload_layer_mix(
+          preload_shard_counts(
+            repository.recent_test_runs(limit: history_limit, branch: requested_branch).to_a
+          )
         )
       )
     )
@@ -1388,10 +1431,12 @@ class RepositoryOverview
     @history_page ||=
       if runs_before_cursor
         RunWindow.newest_first(
-          preload_layer_mix(
-            preload_shard_counts(
-              repository.recent_test_runs(limit: history_limit, branch: requested_branch,
-                                          before: runs_before_cursor).to_a
+          preload_coverage_totals(
+            preload_layer_mix(
+              preload_shard_counts(
+                repository.recent_test_runs(limit: history_limit, branch: requested_branch,
+                                            before: runs_before_cursor).to_a
+              )
             )
           )
         )

@@ -327,8 +327,10 @@ class LatestRunSerializer
       # newest run: a newer run that CI has not (yet) reported coverage for reads null even
       # when an older run of the repository has a report. There is no fallback to the last
       # report that exists, because attaching CI's measurement of commit A to commit B would
-      # fabricate provenance this endpoint does not own — the run-over-time slice is where a
-      # per-run series, and only that, can honestly show the older measurement.
+      # fabricate provenance this endpoint does not own — the per-run series that honestly
+      # shows the older measurement now ships beside this key: `coverage` on every `history[]`
+      # row (`RepositoryOverview#serialized_history_row`), each row carrying its own run's
+      # report or its own gap.
       #
       # `totals` is `CoverageReport#totals`, the SAME aggregation the `202` response of the
       # upload renders over the rows it just wrote — served from the one method rather than
