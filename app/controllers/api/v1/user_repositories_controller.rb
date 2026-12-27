@@ -582,11 +582,12 @@ class Api::V1::UserRepositoriesController < Api::BaseController
   # THE AGENT KEY'S OWN GRANT, SERVED TO ITSELF (SPGD-977) — the one block of this response that
   # is not repository-scoped, and the reading an `sga_` caller historically had nowhere to get:
   # the permission set is mint-time-fixed on the key, and before this block it was rendered in
-  # exactly one place, the minting person's browser account page. The refusal sentence
-  # deliberately names no capability (`Api::BaseController#render_forbidden` is person-shaped on
-  # purpose and stays untouched here), so a machine credential's only discovery path was
-  # trial-and-error against 403s. This block answers the one question the caller is
-  # unambiguously entitled to — what its own credential was granted.
+  # exactly one place, the minting person's browser account page. A 403 now names the one
+  # permission the refused request needed and the next step
+  # (`Api::BaseController#render_not_authorized`), so trial-and-error discovery of a single
+  # missing right is gone; what this block still uniquely answers is the WHOLE grant — the set
+  # the key does hold, which no refusal names, and which is the one question the caller is
+  # unambiguously entitled to about its own credential.
   #
   # ## Placement: a top-level key alongside `repositories:`, NOT a field of each entry
   #

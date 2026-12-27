@@ -1022,12 +1022,15 @@ specguard-lint: checked 3 @intent annotations, 1 malformed</pre>
           </tr>
           <tr>
             <td class="px-3 py-2 font-mono text-xs text-app-content">403</td>
-            <td class="px-3 py-2 font-mono text-xs text-app-content-secondary break-all">{"error":"forbidden","message":"…"}</td>
+            <td class="px-3 py-2 font-mono text-xs text-app-content-secondary break-all">{"error":"forbidden","reason":"missing_permission","permission":"runs.ingest","message":"…"}</td>
             <td class="px-3 py-2 text-app-content-secondary">
               <strong class="text-app-content">Agent-key route only.</strong> The <code>sga_</code>
               key covers the repository you named but does not hold
-              <code><%= RepositoryMembership::RUNS_INGEST %></code>. Nothing was stored. Ask the
-              repository's owner to grant that permission on the key.
+              <code><%= RepositoryMembership::RUNS_INGEST %></code>. Nothing was stored. An agent
+              key's permissions are fixed when it is minted — mint a new agent key with that
+              permission ticked (<code>permission</code> names the missing right; the owner-only
+              rename answers <code>reason: "owner_only"</code> instead, with no
+              <code>permission</code> key).
             </td>
           </tr>
           <tr>

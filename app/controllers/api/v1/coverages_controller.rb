@@ -106,6 +106,10 @@ class Api::V1::CoveragesController < Api::BaseController
   # route named in the refusal) and zero new permissions: the capability is `:runs_ingest`,
   # the same one the ingest route already answers. See the class comment.
   #
+  # The 403 this gate can raise names the missing permission and the next step
+  # (`Api::BaseController#render_not_authorized`), the same body the ingest route renders —
+  # one raise site, one wording; only an `sga_` key reaches this gate.
+  #
   # `request.path_parameters` rather than `params`, for the sibling's reason: `params`
   # merges the JSON body in, so on the segment-less `POST /api/v1/coverage` an agent could
   # otherwise name its repository from the payload — a body-borne spelling of the ask the

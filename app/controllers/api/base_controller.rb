@@ -91,13 +91,14 @@ class Api::BaseController < ActionController::API
 
   # The web tree answers the middleware mapping in `config/application.rb` for these exceptions;
   # an `ActionController::API` has no equivalent wiring, and an escaped raise would render Rails'
-  # default public-exception body instead of this controller's own `{error:, message:}` shape. So
-  # the fork's two halves are each caught HERE, at the base every machine endpoint inherits from,
-  # and rendered with the renderers below — preserving the property the concern exists to carry:
-  # a non-member learns nothing of the repository's existence (404), a member missing the
-  # capability is told the truth (403), and both bodies are the API's own rather than HTML.
+  # default public-exception body instead of this controller's own JSON shape. So the fork's two
+  # halves are each caught HERE, at the base every machine endpoint inherits from, and rendered
+  # with the renderers below — preserving the property the concern exists to carry: a non-member
+  # learns nothing of the repository's existence (404), a member missing the capability is told
+  # the truth (403 — which right was missing and what to do about it, via `render_not_authorized`),
+  # and both bodies are the API's own rather than HTML.
   rescue_from ActiveRecord::RecordNotFound, with: :render_not_found
-  rescue_from SpecGuard::NotAuthorized, with: :render_forbidden
+  rescue_from SpecGuard::NotAuthorized, with: :render_not_authorized
 
   # This endpoint needs `current_repository`. A `sgu_` user key gets 401 here.
   def self.accepts_repository_credential
@@ -432,6 +433,24 @@ class Api::BaseController < ActionController::API
     "This deployment does not recognise that key. Check that SPECGUARD_ENDPOINT points at " \
     "the deployment that issued it, and that the whole key value was copied."
 
+  # The 403's sentences (`render_not_authorized` composes from these), with the stored permission
+  # string interpolated in. Each names the missing right and ends in the step that fixes it, and
+  # the fork between them is the credential's own: a personal key's rights move with a grant the
+  # owner can make now, while an agent key's permission set is mint-time-fixed, so "ask the
+  # owner" is not advice an `sga_` caller can act on — minting a new key with the permission
+  # ticked is. The owner-only sentence has no permission to interpolate: OWNER_ONLY is a sentinel
+  # rather than a storable string, and no grant carries it.
+  MISSING_PERMISSION_PERSON_MESSAGE =
+    "This key lacks the `%{permission}` permission on this repository. " \
+    "Ask the repository owner to grant it."
+
+  MISSING_PERMISSION_AGENT_MESSAGE =
+    "This agent key lacks the `%{permission}` permission on this repository. An agent key's " \
+    "permissions are fixed when it is minted — mint a new agent key with that permission ticked."
+
+  OWNER_ONLY_MESSAGE =
+    "This action is reserved for the repository owner, and no permission grants it."
+
   CREDENTIAL_KIND_LABELS = {
     ApiKey => "a repository key (sgk_)",
     UserApiKey => "a personal key (sgu_)",
@@ -475,15 +494,53 @@ class Api::BaseController < ActionController::API
     render json: { error: "not_found", message: message }, status: :not_found
   end
 
-  # The OTHER half of the fork `RepositoryAuthorization` carries, rendered for a member of the
-  # repository who lacks the capability the action asked for. Unlike the 404 above there is a real
-  # row and a real permission in hand, so the caller is owed the truth rather than silence — 404
-  # here would be a lie to someone who can already see the repository.
+  # THE 403 THAT NAMES THE MISSING RIGHT. `RepositoryAuthorization#authorize_repository!` raises
+  # with the capability whose check refused the request, and this handler renders the body the
+  # caller can act on: `reason` forks the two shapes (`missing_permission` for a stored
+  # permission, `owner_only` for the owner-only sentinel), `permission` carries the stored string
+  # the request required, and `message` ends in the next step — for a personal key, ask the
+  # repository owner; for an agent key, mint a new agent key with that permission ticked, because
+  # an agent key's permission set is fixed when the key is minted and cannot be granted later.
   #
-  # `message` is the renderer's own sentence rather than the exception's: `SpecGuard::NotAuthorized`
-  # carries no text, and the capability that was refused is the controller's knowledge, not the
-  # policy's — a caller who held `view` and asked for `keys.manage` is told what they may do about
-  # it (ask the owner) rather than which internal symbol was missing.
+  # The disclosure, and why it is safe: `permission` names the right the caller's OWN request
+  # required — nothing the request did not already assert — and the 403 arm is reachable only by
+  # an existing member who can already see the repository (the 404 arm keeps everyone else out).
+  # The body never lists what the key DOES hold; a caller that wants its own grant reads the
+  # `agent_credential` block `Api::V1::UserRepositoriesController` serves under `sga_`.
+  #
+  # A raise with no capability (zero-argument construction) falls back to `render_forbidden`
+  # byte-for-byte as before, so a raiser with nothing to name stays unchanged.
+  def render_not_authorized(exception)
+    capability = exception.capability
+    return render_forbidden unless capability
+
+    permission = RepositoryPolicy::CAPABILITIES.fetch(capability.to_sym)
+
+    if permission == RepositoryPolicy::OWNER_ONLY
+      return render json: { error: "forbidden", reason: "owner_only",
+                            message: OWNER_ONLY_MESSAGE },
+                    status: :forbidden
+    end
+
+    message =
+      if agent_credential?
+        format(MISSING_PERMISSION_AGENT_MESSAGE, permission: permission)
+      else
+        format(MISSING_PERMISSION_PERSON_MESSAGE, permission: permission)
+      end
+
+    render json: { error: "forbidden", reason: "missing_permission",
+                   permission: permission, message: message },
+           status: :forbidden
+  end
+
+  # The OTHER half of the fork `RepositoryAuthorization` carries — and, since the capability
+  # raised with it is named by `render_not_authorized` above, the renderer for the refusals that
+  # carry NO capability: the person-anchored guard (`require_person_credential`) composes its own
+  # sentence and has no permission to name, and a zero-argument `SpecGuard::NotAuthorized` falls
+  # back to the default message here. Unlike the 404 above there is a real row and a real
+  # permission in hand, so the caller is owed the truth rather than silence — 404 here would be a
+  # lie to someone who can already see the repository.
   def render_forbidden(message = "You do not have permission to do that on this repository.")
     render json: { error: "forbidden", message: message }, status: :forbidden
   end
