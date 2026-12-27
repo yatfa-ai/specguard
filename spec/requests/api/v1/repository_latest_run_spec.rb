@@ -203,6 +203,15 @@ RSpec.describe "GET /api/v1/repository — latest_run and history", type: :reque
         # `repository_unannotated_examples_spec.rb`, where the two empty spellings are asserted
         # side by side.
         "unannotated_files" => nil,
+        # SPGD-2159, placed before the closing run facts and after the client-asked keys: the
+        # CI-measured coverage report ATTACHED to this run. Null on this fixture because no
+        # report was uploaded for it — the key present, never a zeroed block — and null is a fact
+        # about THE RUN, which is the newest one: a newer run without a report reads null even
+        # when an older run has one, and no fallback pretends otherwise. It shares its NAME with
+        # the unrelated nested `shards.coverage` figure (the shard counts the MAX/SUM were
+        # computed over), which keeps its own place; see `latest_run_serializer.rb` for the
+        # distinction and `repository_coverage_spec.rb` for the block itself.
+        "coverage" => nil,
         "suite_size_measured" => true,
         "ingested_at" => test_run.created_at.iso8601,
         # SPGD-2014, APPENDED LAST to mirror the serializer's append-last discipline (every earlier
@@ -567,6 +576,10 @@ RSpec.describe "GET /api/v1/repository — latest_run and history", type: :reque
                             "spec_directory_files", "spec_file_examples",
                             "repeated_description_examples", "unannotated_examples",
                             "unannotated_directories", "unannotated_files",
+                            # SPGD-2159, before the closing run facts exactly as the serializer
+                            # places it: the run's attached coverage report, served in full and
+                            # pinned at the shape level by repository_coverage_spec.rb.
+                            "coverage",
                             "suite_size_measured",
                             "ingested_at",
                             # SPGD-2014, appended last exactly as the serializer appends it: the
@@ -2653,6 +2666,9 @@ RSpec.describe "GET /api/v1/repository — latest_run and history", type: :reque
         # empty answer is a present block, so a null here can only ever mean "not asked", never
         # "nothing found".
         "unannotated_files" => nil,
+        # SPGD-2159, exactly as the block pin one describe up places it: the run's attached
+        # coverage report, null here because this fixture uploaded none.
+        "coverage" => nil,
         "suite_size_measured" => true,
         "ingested_at" => third.created_at.iso8601,
         # SPGD-2014, appended LAST to mirror the serializer: the run's primary key, the handle the

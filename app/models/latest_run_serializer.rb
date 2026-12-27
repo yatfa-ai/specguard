@@ -28,9 +28,14 @@
 # run-wide declared-layer mix `layer_counts` (primed for the whole page by one grouped
 # `spec_observations` read; `null` for a run that recorded no per-example rows). The full
 # depth adds everything that answers *why this run took as long as it did*: `intent_readings`, the
-# time-by-layer `layer_durations`, the four rollups, the five drill-ins, and — inside `shards` — the coverage pair, the wall-clock
-# decomposition and the settling-window pair. Those stay off the list entry, and two of them are
-# arrays that an unpaginated list has no business fanning out per repository.
+# time-by-layer `layer_durations`, the four rollups, the six drill-ins, and — inside `shards` — the coverage pair, the wall-clock
+# decomposition and the settling-window pair. It also adds the run's stored CI-measured coverage
+# report, `coverage` (SPGD-2159) — a fact ABOUT the run rather than an answer to why it was slow,
+# which is why it is not in that list: it is the read-back of what CI POSTed to
+# `/api/v1/coverage`, stored by slice SPGD-2152 and served here so the same opened-run surface
+# that names every other stored fact about the run names this one too. Those stay off the list
+# entry, and two of them are arrays that an unpaginated list has no business fanning out per
+# repository.
 #
 # `shards` keeps its key names exactly as the detail endpoint serves them (`count`,
 # `timed_count`, `machine_seconds`), never flattened onto the run — flattening would mint wire
@@ -302,6 +307,50 @@ class LatestRunSerializer
       # the map's null exists to make has no ambiguous zero to make it about. See
       # `RunDrillInSerializer#serialized_unannotated_files`, where the gate and the nils are argued.
       unannotated_files: overview.drill_ins.serialized_unannotated_files(test_run),
+      # THE CI-MEASURED COVERAGE REPORT ATTACHED TO THIS RUN (SPGD-2152 stores it, SPGD-2159
+      # serves it) — the run's totals beside a per-directory rollup of the report's SOURCE
+      # files. SpecGuard never produces coverage and never will: this block reads back only
+      # what CI POSTed to `/api/v1/coverage`, so every figure under it is a stored measurement
+      # and none of it can be manufactured here. Operands only — the rate, the percentage and
+      # any verdict are the reader's arithmetic, on the rule every other operand pair on this
+      # block follows.
+      #
+      # THE NAME COLLISION IS REAL AND MUST BE SAID: `shards.coverage`, a few keys up, is an
+      # unrelated nested pair — how many shards the shard MAX and the shard SUM were each
+      # computed over — and keeps its name and its place. This top-level key is the coverage
+      # REPORT.
+      #
+      # `null` — the key PRESENT, never a zeroed block — when the anchored run has no report:
+      # "this run carries no coverage measurement" is a fact about the run, and `files: 0`
+      # beside zeroed operands would assert CI measured an empty codebase, which is a different
+      # fact nobody reported. And it is a fact about THE RUN THIS BLOCK SERVES, which is the
+      # newest run: a newer run that CI has not (yet) reported coverage for reads null even
+      # when an older run of the repository has a report. There is no fallback to the last
+      # report that exists, because attaching CI's measurement of commit A to commit B would
+      # fabricate provenance this endpoint does not own — the run-over-time slice is where a
+      # per-run series, and only that, can honestly show the older measurement.
+      #
+      # `totals` is `CoverageReport#totals`, the SAME aggregation the `202` response of the
+      # upload renders over the rows it just wrote — served from the one method rather than
+      # re-derived here, so this endpoint and storage cannot disagree about what a report's
+      # totals are. The branch pair is `null` when NO file of the report carried branch data;
+      # a file that measured branches and found none contributes a real 0.
+      #
+      # `directories` rolls the report's file rows up by code area — the immediate parent
+      # directory of `source_path`, repository-root files under `"."` — ranked by uncovered
+      # lines descending, path ascending, capped at ten by default and at the `?limit=` ask
+      # (clamped by the same guard the duration rollups widen under) when one is sent. The
+      # applied limit is published beside the rows, and `directory_count` is counted in the
+      # same pass as the sums, BEFORE the limit — so a truncated list never wears the shape of
+      # a complete one. See `CoverageDirectoryTotals`, the view-free object both this block and
+      # a later dashboard panel read, for the query contract: one aggregate statement, no
+      # per-row reads, constant in the report's size.
+      #
+      # FULL DEPTH ONLY, like every rollup and drill-in above it: the list entry is a run-level
+      # scan across repositories, and fanning a capped per-report rollup out over an
+      # unpaginated list is exactly what `shards` stays nested for. `latest_run.coverage` names
+      # the same fact on the one surface that has opened a run.
+      coverage: serialized_coverage,
       # `TestRun#suite_size_measured?`, the same predicate `serialized_history_row` serves and
       # for the same reason: a run that reported zero tests has a `total_specs` but not a
       # measurement, and a difference taken against it describes the report rather than the suite.
@@ -566,5 +615,45 @@ class LatestRunSerializer
     test_run.shard_durations.map do |shard_id, duration_seconds|
       { shard_id: shard_id, duration_seconds: duration_seconds }
     end
+  end
+
+  # THE COVERAGE BLOCK the key above serves, and the one place this class reads a stored row
+  # that is not a `TestRun`. The lookup, the totals and the rollup are THREE constant reads —
+  # the report by its unique `test_run_id` index, `CoverageReport#totals` over the report's own
+  # file rows, and `CoverageDirectoryTotals.for`'s single grouped statement — none scaling with
+  # the report's size. `nil` — the whole answer — when the run has no report; the block's
+  # comment above carries the argument, including the newest-run rule this method must not
+  # soften into a fallback.
+  #
+  # `commit_sha` is the report's CLAIM, never the run's own: on the `ci_run_id` resolution path
+  # the two can legitimately differ (the report names the run by id and records what its client
+  # SAID about the commit beside it), and the provenance this endpoint serves is what CI
+  # claimed, not a substitution this endpoint made.
+  #
+  # The limit is the clamped `?limit=` ask when one is sent, else
+  # `CoverageDirectoryTotals::DEFAULT_LIMIT` — read through the overview the way every
+  # ask-honouring block here does, never re-read from `params`, which this class deliberately
+  # does not hold.
+  def serialized_coverage
+    report = test_run.coverage_reports.first
+    return nil unless report
+
+    limit = overview.requested_limit || CoverageDirectoryTotals::DEFAULT_LIMIT
+    directories = CoverageDirectoryTotals.for(report, limit: limit)
+
+    {
+      received_at: report.received_at.iso8601,
+      commit_sha: report.commit_sha,
+      totals: report.totals,
+      directories: {
+        rows: directories.rows.map do |row|
+          { path: row.path, files: row.files, lines_relevant: row.lines_relevant,
+            lines_covered: row.lines_covered, branches_total: row.branches_total,
+            branches_covered: row.branches_covered }
+        end,
+        directory_count: directories.directory_count,
+        limit: limit
+      }
+    }
   end
 end
