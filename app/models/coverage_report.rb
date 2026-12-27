@@ -10,8 +10,9 @@
 # instruments coverage — the row exists because CI measured a run this platform already holds
 # and POSTed the result to `POST /api/v1/coverage`. It is also not keyed to anything in
 # `spec_observations`: those rows name TEST files, these name SOURCE files, and the two
-# populations never match, so nothing here joins them (the rollup design that could is a later
-# slice's business).
+# populations never match, so nothing here joins them — and nothing downstream does either: the
+# per-directory rollup the read side gained (SPGD-2159) reads these rows alone, and any design
+# that joins them across the two tables remains a later slice's business.
 #
 # == One report per run, replaced on redelivery
 #

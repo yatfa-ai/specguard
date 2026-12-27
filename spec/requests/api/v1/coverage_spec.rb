@@ -499,11 +499,14 @@ RSpec.describe "POST /api/v1/coverage", type: :request do
   end
 
   describe "the read side stays untouched" do
-    # The acceptance criterion that fences the slice: nothing a coverage upload does may
-    # change any other endpoint's answer, and nothing on the repository overview names
-    # coverage yet — the surfaces are later slices.
-    # @intent: { entity: "GET /api/v1/repository", action: "stay silent about coverage", behavior: "the repository overview carries no coverage key before or after an upload", layer: "request" }
-    it "gains no coverage key on the repository overview" do
+    # The fence slice 1 shipped: nothing a coverage upload does may change any other endpoint's
+    # answer. SPGD-2159 moved the read side in — `latest_run.coverage` now serves the stored
+    # report (see `repository_coverage_spec.rb`) — but the fence this example can still hold is
+    # the one it always asserted: the TOP LEVEL of the overview, which the upload must not move.
+    # The coverage read is nested inside `latest_run` and no top-level key names it, so the
+    # before/after key sets stay identical and the grep stays empty.
+    # @intent: { entity: "GET /api/v1/repository", action: "leave the top level untouched", behavior: "a coverage upload changes no top-level overview key, the coverage read living nested at latest_run.coverage", layer: "request" }
+    it "changes no top-level overview key when a report is uploaded" do
       get "/api/v1/repository", headers: bearer(api_key.raw_token)
       before_keys = response.parsed_body.keys
 
