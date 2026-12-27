@@ -106,6 +106,37 @@ class TestRun < ApplicationRecord
     self
   end
 
+  # The run's OWN stored CI-measured coverage totals — the operands `latest_run.coverage.totals`
+  # serves for the same run's report, flat beside the provenance a history row states them with:
+  # `commit_sha` is what the report CLAIMED it measured (the run's own sha can legitimately
+  # differ on the `ci_run_id` path) and `received_at` is the newest delivery's instant. NIL —
+  # the key present at serialization, never a zeroed block — when the run has no report, the
+  # per-run rule the `coverage` readers argue, with no fallback to an older run's report:
+  # attaching CI's measurement of one commit to another fabricates provenance.
+  #
+  # Honours a primed memo (see {#preload_coverage_totals}) — including a primed NIL — so a
+  # window of history rows asks one grouped read (`CoverageReport.totals_for`) for all of them
+  # instead of one report lookup and one aggregation per row. Unprimed runs are unchanged: one
+  # indexed lookup by the unique `test_run_id` index, totals read off `CoverageReport#totals` —
+  # the aggregation the upload's `202` renders — so this seam and storage cannot disagree about
+  # what a report's totals are.
+  def coverage_totals
+    return @coverage_totals if defined?(@coverage_totals)
+
+    report = coverage_reports.first
+    report && { commit_sha: report.commit_sha, received_at: report.received_at, **report.totals }
+  end
+
+  # Hand this run the coverage totals a caller has already grouped for a whole window of runs
+  # (`ShardCountPreloading#preload_coverage_totals`, from `CoverageReport.totals_for`). Primes
+  # ONLY `coverage_totals`, and `nil` primes nil: a run with no report has no coverage to state
+  # and must not fall back to a per-run read of a report that does not exist. A named method
+  # rather than an `attr_writer`, on the rule {#preload_layer_counts} states.
+  def preload_coverage_totals(totals)
+    @coverage_totals = totals
+    self
+  end
+
   def run_counts = @run_counts ||= SpecObservation.run_counts_in(self)
   private :run_counts
 

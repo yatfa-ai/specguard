@@ -89,10 +89,10 @@ RSpec.describe "GET /api/v1/repository — history[].layer_counts", type: :reque
       # SPGD-2014 appended `id` after `layer_durations`, exactly as that slice appended its own
       # keys — the assertion grows by the appended key rather than being rewritten, so the
       # append-last discipline it pins (every earlier key keeps its position) is still what is
-      # being tested.
+      # being tested. SPGD-2167 appended `coverage` after `id` on the same rule.
       expect(keys.first).to eq(
         %w[commit_sha branch total_specs annotated_specs annotated_ratio duration_seconds shard_count
-           timed_shard_count suite_size_measured ingested_at layer_counts layer_durations id]
+           timed_shard_count suite_size_measured ingested_at layer_counts layer_durations id coverage]
       )
     end
 

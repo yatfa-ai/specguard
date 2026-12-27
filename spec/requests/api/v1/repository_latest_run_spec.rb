@@ -2357,7 +2357,11 @@ RSpec.describe "GET /api/v1/repository — latest_run and history", type: :reque
         # SPGD-2014, APPENDED LAST to mirror the serializer: the run's primary key — the tie-break
         # term of the history order and the handle DELETE /api/v1/repositories/:repository_id/runs/:id
         # consumes — read off the fixture's row rather than a literal.
-        "id" => third.id
+        "id" => third.id,
+        # SPGD-2167, appended last to mirror the serializer: this fixture reports no coverage, so
+        # the run's own gap is what the row serves — present-and-null, never a zeroed block. The
+        # populated shape is pinned in repository_history_coverage_spec.rb.
+        "coverage" => nil
       )
     end
 
@@ -2440,9 +2444,11 @@ RSpec.describe "GET /api/v1/repository — latest_run and history", type: :reque
         # SPGD-2014, APPENDED LAST exactly as the serializer appends it — every earlier key keeps
         # its position, so a client reading rows positionally or diffing key lists sees only
         # additions at the end.
-        "id"
+        "id",
+        # SPGD-2167, appended last on the same rule.
+        "coverage"
       )
-      expect(row.keys.last(3)).to eq(%w[layer_counts layer_durations id])
+      expect(row.keys.last(3)).to eq(%w[layer_durations id coverage])
       # The window beside the rows states the same fact, so the two halves of one response cannot
       # disagree about whether the order is reproducible.
       expect(body["history_window"]["tie_break_served"]).to be(true)
@@ -2987,9 +2993,11 @@ RSpec.describe "GET /api/v1/repository — latest_run and history", type: :reque
         "layer_counts", "layer_durations",
         # SPGD-2014, appended last exactly as the serializer appends it, under the narrowed window
         # too: the id is served on every row whatever the ask was.
-        "id"
+        "id",
+        # SPGD-2167, appended last on the same rule.
+        "coverage"
       )
-      expect(body["history"].first.keys.last(3)).to eq(%w[layer_counts layer_durations id])
+      expect(body["history"].first.keys.last(3)).to eq(%w[layer_durations id coverage])
     end
 
     # AC8. The rows are `recent_test_runs`' own ordering, tie-break included, and the branch

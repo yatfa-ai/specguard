@@ -102,4 +102,17 @@ module ShardCountPreloading
       run.preload_layer_counts(counts).preload_layer_durations(durations)
     end
   end
+
+  # Primes each run's stored coverage totals (`CoverageReport.totals_for`) across a window of
+  # runs from ONE grouped `coverage_reports` read — the history row's `coverage` series, one
+  # statement whatever the window's size, never one lookup plus one aggregation per row. A run
+  # with no report has no group and is primed NIL — the per-run meaning `latest_run.coverage`'s
+  # own null argues: a run CI has not measured carries no coverage, and an older run's report
+  # must not attach to it. Early return on an empty list, so a window of no rows pays nothing.
+  def preload_coverage_totals(runs)
+    return runs if runs.empty?
+
+    totals = CoverageReport.totals_for(runs.map(&:id))
+    runs.each { |run| run.preload_coverage_totals(totals[run.id]) }
+  end
 end
