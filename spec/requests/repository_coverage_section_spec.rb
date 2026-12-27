@@ -1,0 +1,311 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+# The "What is exercised" section of repositories#show (SPGD-2163) — the dashboard panel the
+# stored coverage report never had. Slice 1 stores the report (`POST /api/v1/coverage`), slice 2
+# serves it as `latest_run.coverage` on `GET /api/v1/repository`; this file covers the page, and
+# mirrors those two where their honesty rules are the page's: the newest-run rule (no fallback to
+# an older run's report), the branch pair's null rule (not-reported is never zeroed), the
+# stated truncation, and the zero-file report as a measured empty rather than an absence.
+#
+# Its own file rather than examples in spec/requests/repositories_spec.rb, on the precedent
+# every per-example panel here sets (`repository_unannotated_directories_spec.rb` among them):
+# this Overview/API-keys file is edited by sibling slices, and these fixtures all need
+# `coverage_reports` rows.
+#
+# Reports are written through `CoverageIngest::ReportRecorder` directly, on the same rule that
+# file states for its own rows: the counts' DERIVATION is slice 1's contract
+# (`spec/requests/api/v1/coverage_spec.rb`), and this file tests the page over counts handed to
+# the recorder in their stored shape.
+RSpec.describe "Repository coverage section", type: :request do
+  before { @user = sign_in_via_github }
+
+  def page_text = Capybara.string(response.body).text.gsub(/\s+/, " ")
+
+  def section? = Capybara.string(response.body).has_css?("#coverage")
+
+  # The section-index entry. `href="#coverage"` is the NAV's spelling — the section element
+  # itself carries `id="coverage"` — so this distinguishes "the page links it" from "the page
+  # renders it", which is exactly the pair the index's own rule separates.
+  def index_linked? = response.body.include?('href="#coverage"')
+
+  def totals_panel = Capybara.string(response.body).find("#coverage-totals")
+
+  def directories_panel = Capybara.string(response.body).find("#coverage-directories")
+
+  def directory_rows
+    directories_panel.all("tbody tr").map do |row|
+      path, files, lines, branches = row.all("td").map { squished_text(it) }
+      { path: path, files: files, lines: lines, branches: branches }
+    end
+  end
+
+  def report_for(run, files, commit_sha: run.commit_sha)
+    CoverageIngest::ReportRecorder.record(run, files, commit_sha: commit_sha)
+  end
+
+  # One stored row, in the recorder's own shape — every operand explicit, because an omitted
+  # branch operand must mean "not reported" (nil) and a defaulted one would blur the rule this
+  # file exists to pin.
+  def file(path, lines_relevant:, lines_covered:, branches_total: nil, branches_covered: nil)
+    { source_path: path, lines_relevant: lines_relevant, lines_covered: lines_covered,
+      branches_total: branches_total, branches_covered: branches_covered }
+  end
+
+  describe "a run with a report" do
+    def reported_run
+      repository = create_repository(user: @user)
+      run = create_test_run(repository: repository, total_specs_count: 12, annotated_specs_count: 4)
+      report_for(run, [
+                   # The ranking fixture, built so no other list on this page can order the same:
+                   # app/models holds the most uncovered lines, app/services is fully covered and
+                   # app/workers sits between.
+                   file("app/models/user.rb", lines_relevant: 5, lines_covered: 1),
+                   file("app/models/invoice.rb", lines_relevant: 2, lines_covered: 1,
+                        branches_total: 4, branches_covered: 3),
+                   file("app/services/billing.rb", lines_relevant: 3, lines_covered: 3)
+                 ])
+      repository
+    end
+
+    # @intent: { entity: "GET /repositories/:id", action: "render coverage section", behavior: "a run whose report is stored shows the What is exercised section linked from the index, with a totals panel and the report's operands", layer: "request" }
+    it "renders the section, links it from the index, and states the operands" do
+      get repository_path(reported_run)
+
+      expect(response).to have_http_status(:ok)
+      expect(section?).to be(true)
+      expect(index_linked?).to be(true)
+      expect(totals_panel).to have_text(/Files 3 Lines covered 5 of 10 relevant/, normalize_ws: true)
+      expect(directories_panel).to have_text("app/models", normalize_ws: true)
+    end
+
+    # @intent: { entity: "GET /repositories/:id", action: "rank coverage areas", behavior: "directory rows come back app/models 2 files 3 of 7 lines, app/services 1 of 3, ranked most uncovered lines first", layer: "request" }
+    it "ranks the areas most uncovered first, operands beside denominators" do
+      get repository_path(reported_run)
+
+      expect(directory_rows).to eq([
+                                     { path: "app/models", files: "2", lines: "2 of 7 relevant",
+                                       branches: "3 of 4 reported" },
+                                     { path: "app/services", files: "1", lines: "3 of 3 relevant",
+                                       branches: "—" }
+                                   ])
+    end
+
+    # The totals the page renders ARE the totals the API serves for the same run — read off
+    # `CoverageReport#totals` at both surfaces through `RunCoverage`, and pinned by reading
+    # BOTH in one example, so a second derivation on either side turns this red.
+    # @intent: { entity: "GET /repositories/:id", action: "agree with the API", behavior: "the page's totals figures equal latest_run.coverage.totals from GET /api/v1/repository for the same run, read side by side in one example", layer: "request" }
+    it "renders the same totals the API serves for the run" do
+      repository = reported_run
+      api_key = repository.api_keys.create!
+      served = get_repository(key: api_key).dig("latest_run", "coverage")
+
+      get repository_path(repository)
+
+      expect(served["totals"]).to eq("files" => 3, "lines_relevant" => 10, "lines_covered" => 5,
+                                     "branches_total" => 4, "branches_covered" => 3)
+      expect(totals_panel).to have_text(/Files #{served['totals']['files']} Lines covered/, normalize_ws: true)
+      expect(totals_panel)
+        .to have_text("#{served['totals']['lines_covered']} of #{served['totals']['lines_relevant']} relevant",
+                      normalize_ws: true)
+      expect(totals_panel)
+        .to have_text("#{served['totals']['branches_covered']} of #{served['totals']['branches_total']} reported",
+                      normalize_ws: true)
+    end
+
+    # @intent: { entity: "GET /repositories/:id", action: "state provenance", behavior: "the totals panel shows the report's received time and its claimed commit labelled as the report's claim, which may differ from the run's own sha", layer: "request" }
+    it "dates the report and shows its commit as the report's claim" do
+      repository = create_repository(user: @user)
+      run = create_test_run(repository: repository, commit_sha: "runownshaaa")
+      report_for(run, [file("app/models/user.rb", lines_relevant: 2, lines_covered: 1)],
+                 commit_sha: "claimed0deadbee")
+
+      get repository_path(repository)
+
+      expect(totals_panel).to have_text("claimed0deadbee")
+      expect(totals_panel).to have_text("the report's claim", normalize_ws: true)
+      expect(totals_panel).to have_text("less than a minute ago", normalize_ws: true)
+      # And the claim's seat holds the claim, never the run's own sha — the run's sha is
+      # elsewhere on the page, but the panel reports what CI said, not a substitution.
+      expect(totals_panel).to have_no_text("runownsha")
+    end
+
+    # The rule the API's coverage block pins at its grain: a percentage is a claim about
+    # coverage the platform did not make, and no verdict colour or good/bad reading rides the
+    # section either.
+    # @intent: { entity: "GET /repositories/:id", action: "render operands only", behavior: "the coverage section contains no percentage figure anywhere", layer: "request" }
+    it "renders no percentage anywhere in the section" do
+      get repository_path(reported_run)
+
+      expect(Capybara.string(response.body).find("#coverage")).to have_no_text("%")
+    end
+
+    # @intent: { entity: "GET /repositories/:id", action: "state truncation", behavior: "past the cap the note says the listed count of the touched count, using directory_count rather than the list length", layer: "request" }
+    it "states the truncation as N of M areas" do
+      repository = create_repository(user: @user)
+      run = create_test_run(repository: repository)
+      files = (1..12).map do |i|
+        file("spec/area_#{format('%02d', i)}/x.rb", lines_relevant: i, lines_covered: 0)
+      end
+      report_for(run, files)
+
+      get repository_path(repository)
+
+      expect(directory_rows.size).to eq(CoverageDirectoryTotals::DEFAULT_LIMIT)
+      expect(directories_panel)
+        .to have_text("The 10 areas holding the most uncovered lines, of the 12 this report touched",
+                      normalize_ws: true)
+    end
+
+    # THE COST PIN. The panel renders one row per area and the page renders a capped ten, so an
+    # N+1 against the report's file rows would be invisible to any absolute page budget — this
+    # is the equality across two report sizes that catches it, mirroring the per-example
+    # panels' own cost examples. The lookup is pinned beside it: one report read per page.
+    # @intent: { entity: "GET /repositories/:id", action: "scale coverage reads flatly", behavior: "a 60-file report and a 4-file report cost the same number of coverage_file_totals queries, the larger page rendering its capped ten rows, with exactly one coverage_reports lookup", layer: "request" }
+    it "costs the same number of coverage reads at 60 files as at 4" do
+      small = create_repository(user: @user, github_full_name: "acme/two-areas")
+      small_run = create_test_run(repository: small)
+      report_for(small_run,
+                 (1..2).flat_map { |i| (1..2).map { |n| file("spec/d#{i}/f#{n}.rb", lines_relevant: 2, lines_covered: 1) } })
+      large = create_repository(user: @user, github_full_name: "acme/twenty-areas")
+      large_run = create_test_run(repository: large)
+      report_for(large_run,
+                 (1..20).flat_map { |i| (1..3).map { |n| file("spec/d#{format('%02d', i)}/f#{n}.rb", lines_relevant: 2, lines_covered: 1) } })
+
+      get repository_path(small)
+      small_rollups = queries_against("coverage_file_totals") { get repository_path(small) }
+      get repository_path(large)
+      large_rollups = queries_against("coverage_file_totals") { get repository_path(large) }
+
+      # Both pages rendered the panel — an equality is satisfied by two pages that render nothing.
+      expect(directory_rows.size).to eq(CoverageDirectoryTotals::DEFAULT_LIMIT)
+      expect(large_rollups.size).to eq(small_rollups.size)
+      expect(queries_against("coverage_reports") { get repository_path(large) }.size).to eq(1)
+    end
+  end
+
+  describe "the branch pair" do
+    # AC's null rule at the page's grain, mirroring the API's: no file carried a `branches`
+    # key, so the pair reads as not reported — a dash — never as a zero that would assert
+    # "no branches covered".
+    # @intent: { entity: "GET /repositories/:id", action: "keep an unreported branch pair null", behavior: "when no file of the report carried branch data the totals and every row read not reported with a dash, never a zero", layer: "request" }
+    it "reads not reported, never zero, when no file carried branches" do
+      repository = create_repository(user: @user)
+      run = create_test_run(repository: repository)
+      report_for(run, [
+                   file("app/models/user.rb", lines_relevant: 3, lines_covered: 2),
+                   file("app/services/billing.rb", lines_relevant: 2, lines_covered: 1)
+                 ])
+
+      get repository_path(repository)
+
+      expect(totals_panel).to have_text("— (not reported)", normalize_ws: true)
+      expect(directory_rows.map { |row| row[:branches] }).to all(eq("—"))
+      # And no zeroed branch figure anywhere in the section — the fixture's line cells carry no
+      # "0 of" either, so this pins the column, not just the rows above.
+      expect(Capybara.string(response.body).find("#coverage")).to have_no_text("0 of")
+    end
+
+    # The measured zero: a file whose client sent an EMPTY branches array measured branches and
+    # found none, which stores 0/0 and reads 0 at both grains — a different fact from the dash
+    # above, and the pair this file exists to keep apart.
+    # @intent: { entity: "GET /repositories/:id", action: "count a measured zero branch pair", behavior: "a report whose only file measured zero branches renders 0 of 0 reported on the totals and on its row", layer: "request" }
+    it "renders a real 0 where a file measured zero branches" do
+      repository = create_repository(user: @user)
+      run = create_test_run(repository: repository)
+      report_for(run, [file("app/models/user.rb", lines_relevant: 2, lines_covered: 1,
+                            branches_total: 0, branches_covered: 0)])
+
+      get repository_path(repository)
+
+      expect(totals_panel).to have_text("0 of 0 reported", normalize_ws: true)
+      expect(directory_rows.sole[:branches]).to eq("0 of 0 reported")
+    end
+  end
+
+  describe "a run with no report" do
+    # @intent: { entity: "GET /repositories/:id", action: "omit section without report", behavior: "a run whose client sent no coverage report renders neither the coverage section nor its index entry", layer: "request" }
+    it "renders neither section nor index entry" do
+      repository = create_repository(user: @user)
+      create_test_run(repository: repository, total_specs_count: 12, annotated_specs_count: 4)
+
+      get repository_path(repository)
+
+      expect(response).to have_http_status(:ok)
+      expect(section?).to be(false)
+      expect(index_linked?).to be(false)
+    end
+
+    # The newest-run rule the API's coverage block states and the page inherits whole: CI's
+    # measurement of one commit is not a measurement of another, so an older run's report never
+    # attaches to the newer run the page is anchored on.
+    # @intent: { entity: "GET /repositories/:id", action: "refuse an older run's report", behavior: "a newer run without a report renders neither section nor index entry even when an older run of the repository has one", layer: "request" }
+    it "renders neither for a newer run even when an older run has a report" do
+      repository = create_repository(user: @user)
+      older = create_test_run(repository: repository, created_at: Time.current - 1.minute)
+      report_for(older, [file("app/models/user.rb", lines_relevant: 2, lines_covered: 1)])
+      create_test_run(repository: repository, commit_sha: "newerrun00000",
+                      created_at: Time.current + 1.minute)
+
+      get repository_path(repository)
+
+      expect(section?).to be(false)
+      expect(index_linked?).to be(false)
+    end
+
+    # The page's half of the cost pin: with no report to render, no rollup read is issued at
+    # all — the lookup misses and stops there. The query-count equality above is the half an
+    # absolute count on a fixture that HAS a report cannot see.
+    # @intent: { entity: "GET /repositories/:id", action: "skip the rollup without a report", behavior: "a GET for a run with no report issues zero queries against coverage_file_totals", layer: "request" }
+    it "issues no rollup read for a run whose report is missing" do
+      repository = create_repository(user: @user)
+      create_test_run(repository: repository)
+
+      get repository_path(repository)
+
+      expect(queries_against("coverage_file_totals") { get repository_path(repository) }).to be_empty
+    end
+  end
+
+  describe "a repository with no run at all" do
+    # @intent: { entity: "GET /repositories/:id", action: "omit section without run", behavior: "a repository CI has never reported for renders 200 with no coverage section and no index entry", layer: "request" }
+    it "renders neither section nor index entry" do
+      get repository_path(create_repository(user: @user))
+
+      expect(response).to have_http_status(:ok)
+      expect(section?).to be(false)
+      expect(index_linked?).to be(false)
+    end
+
+    # And costs nothing to not render: the whole read is gated on the run, so a page for a
+    # never-reported repository issues no coverage query of any kind.
+    # @intent: { entity: "GET /repositories/:id", action: "skip coverage reads without run", behavior: "a GET for a never-reported repository issues zero queries against coverage_reports or coverage_file_totals", layer: "request" }
+    it "issues no coverage read for a repository that has never reported" do
+      repository = create_repository(user: @user)
+
+      expect(queries_against("coverage_") { get repository_path(repository) }).to be_empty
+    end
+  end
+
+  describe "a report with no files" do
+    # `coverage: {}` is a valid delivery (`CoverageIngest::Payload`): an honest empty report
+    # stores the header and no file rows. The section renders — "0 files" is a MEASURED zero
+    # from a stored report, and letting the section vanish here would make measured-empty
+    # indistinguishable from "this run has no report at all".
+    # @intent: { entity: "GET /repositories/:id", action: "render measured-empty report", behavior: "a stored report with an empty coverage map renders the section with Files 0, a no-files empty state and a measured-zero sentence, distinct from the absent section a report-less run renders", layer: "request" }
+    it "renders 0 files as a measured empty, not an absence" do
+      repository = create_repository(user: @user)
+      run = create_test_run(repository: repository)
+      report_for(run, [])
+
+      get repository_path(repository)
+
+      expect(section?).to be(true)
+      expect(totals_panel).to have_text(/Files 0 Lines covered 0 of 0 relevant/, normalize_ws: true)
+      expect(directories_panel).to have_text("No files in this report", normalize_ws: true)
+      expect(directories_panel).to have_text("measured zero", normalize_ws: true)
+      expect(directories_panel).to have_no_css("tbody tr")
+    end
+  end
+end

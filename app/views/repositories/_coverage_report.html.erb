@@ -1,0 +1,48 @@
+<%# == THIS RUN'S COVERAGE AT THE WHOLE-SUITE GRAIN
+        The totals panel of the "What is exercised" section: files, lines and branches, every
+        operand beside the denominator it was counted against.
+
+        NOT a measurement of this platform's. SpecGuard never instruments anything — the report
+        arrived from CI after the run was ingested (`POST /api/v1/coverage`), and this panel
+        renders the stored row. That is why the provenance rides the panel: `received_at` dates
+        the newest delivery, and `commit_sha` is the report's CLAIM — what the client SAID it
+        measured, which on the `ci_run_id` path can legitimately differ from this run's own
+        commit. The claim is stated as a claim and never substituted with the run's sha.
+
+        The branch pair states its own absence as absence: when NO file of the report carried
+        branch data the pair is null upstream and reads "not reported" here, never zero — no
+        branches reported is a different fact from zero branches covered, and a file that
+        measured branches and found none contributes a real 0 that DOES read as 0. %>
+<% if @coverage %>
+      <% report = @coverage.report %>
+      <% totals = @coverage.totals %>
+      <%= render UI::PanelComponent.new(title: "Coverage of this run", id: "coverage-totals") do %>
+        <%= render UI::NoteComponent.new(summary: "How to read this", id: "coverage-totals-basis") do %>
+          CI measured this and uploaded it after the run was ingested; SpecGuard never runs
+          coverage itself, so every figure here is what the report stored, not anything this
+          platform measured. Operands, never a percentage or a verdict: how much of the suite the
+          run's tests exercised is a fact to read, and a fraction of it is equally a thin suite, a
+          large untested surface, or a report from a client that counts fewer files — nothing on
+          this page decides which.
+          "Relevant lines" are the lines the report counted (the lines its client did not
+          exclude), and the branch pair reads <em>not reported</em> when no file of the report
+          carried branch data — an absence, not a zero; a file that measured branches and found
+          none contributes a real 0.
+          The commit is the report's <em>claim</em> — what CI said it measured. When the run was
+          named by its id the claim and the run's own commit can legitimately differ, and this
+          panel reports the claim rather than substituting the run's. <code>Received</code> dates
+          the newest delivery: a redelivered report replaces this row and moves that stamp.
+        <% end %>
+        <%= render UI::DefListComponent.new(rows: [
+          ["Files", number_with_delimiter(totals[:files])],
+          ["Lines covered", "#{number_with_delimiter(totals[:lines_covered])} of " \
+                            "#{number_with_delimiter(totals[:lines_relevant])} relevant"],
+          ["Branches covered", totals[:branches_total] ?
+                                 "#{number_with_delimiter(totals[:branches_covered])} of " \
+                                 "#{number_with_delimiter(totals[:branches_total])} reported" :
+                                 "— (not reported)"],
+          ["Received", "#{time_ago_in_words(report.received_at)} ago"],
+          ["Claimed commit", report.commit_sha]
+        ]) %>
+      <% end %>
+    <% end %>

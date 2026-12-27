@@ -866,6 +866,28 @@ class RepositoryDashboard
     # weighed run by commit and branch instead of a bare bigint: still one statement, no new query.
     @near_duplicate_weighed_sha, @near_duplicate_weighed_branch =
       (TestRun.where(repository_id: @repository.id, id: weighed_run_id).pick(:commit_sha, :branch) if weighed_run_id)
+    # THE STORED COVERAGE REPORT OF THE ANCHORED RUN (SPGD-2163), for the page's "What is
+    # exercised" section — the first page surface to read a report, through the same reader
+    # (`RunCoverage`) the API's `latest_run.coverage` block reads, so the page and the JSON
+    # cannot disagree about a run's coverage: one lookup, `CoverageReport#totals` as the one
+    # aggregation, `CoverageDirectoryTotals.for` as the one rollup.
+    #
+    # NOT the run-over-time slice and never a series: this is THIS run's measurement, at the
+    # grain every run-grain panel above holds. The `nil` is the whole answer when the run has
+    # no report — the section does not render, the index does not link it, and there is NO
+    # fallback to an older run's report, because attaching CI's measurement of commit A to
+    # commit B would fabricate provenance this page does not own. That nil is the rule the
+    # `coverage` block on the API serves, stated on `RunCoverage` and inherited whole here.
+    #
+    # Guarded identically to the per-example panels above and on nothing else: no run, no
+    # report read at all — a page for a repository CI has never reached issues no
+    # `coverage_reports` query. The page serves the DEFAULT limit (ten areas), not the `?limit=`
+    # ask: `@limit_request` above documents itself as the duration rollups' ask, and this panel
+    # keeps the fixed-limit shape `UnannotatedDirectories` keeps between the page and the API.
+    # TWO queries when there is a run with a report — the report by its unique `test_run_id`
+    # index and the rollup's one grouped statement — and one (the indexed miss) when there is a
+    # run without one; neither grows with the report's size.
+    @coverage = RunCoverage.for(@latest_test_run) if @latest_test_run
     # ONE of those descriptions, opened: not that eight examples of this run say the same sentence
     # and cost ninety seconds between them, but WHICH eight — what each cost, where each sits, how
     # each ended. The rung the panel above had none of: that ranking's rows dead-ended.
