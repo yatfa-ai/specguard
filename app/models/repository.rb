@@ -142,6 +142,36 @@ class Repository < ApplicationRecord
       .pluck(:github_full_name).map(&:downcase).to_set
   end
 
+  # ONE REPOSITORY BY HANDLE — the numeric id or the `owner/name` a route segment carried
+  # (SPGD-2165). The resolver behind every route segment that names a repository, so a client
+  # holding the `github_full_name` can address the row without a `list_repositories` round trip
+  # first, while a numeric id keeps answering exactly as it always has.
+  #
+  # `scope` is the caller's read boundary as a relation — `Repository.accessible_by(user)` for a
+  # person, an agent key's own set for its key — and the lookup runs INSIDE it, so a name outside
+  # the boundary is nil exactly as an id outside it is, and the authorization step downstream
+  # answers both with the identical 404. Callers that resolve first and authorize after
+  # (`RepositoryAuthorization#current_repository`) pass `Repository.all`.
+  #
+  # A handle containing `/` is a NAME, matched the way `registered_names_among` above matches —
+  # `LOWER(...) = ?`, because the uniqueness rule on `github_full_name` is case-insensitive and a
+  # lookup that was not would hide `acme/api` behind `Acme/API`. The router hands this method the
+  # segment already unescaped, so `acme%2Fbilling` arrives as `acme/billing` and the slash test is
+  # the dispatch. Anything else is an ID: today's `find_by(id:)`, unchanged — including a malformed
+  # string, which casts to no integer and answers nil like any other miss.
+  #
+  # The NUL guard is this model's own rule (see `NUL` below): a stored `github_full_name` can never
+  # carry one, and the adapter raises `ArgumentError` out of a comparison that is handed one — so a
+  # hostile segment must not reach the query. nil ("no such repository") is the answer the segment
+  # deserves, and it is the same 404 any other miss becomes at the call site.
+  def self.find_by_handle(scope, handle)
+    handle = handle.to_s
+    return nil if handle.include?(NUL)
+    return scope.find_by(id: handle) unless handle.include?("/")
+
+    scope.find_by("LOWER(repositories.github_full_name) = ?", handle.downcase)
+  end
+
   # The uniqueness validation above is a read-then-write check: its SELECT runs before the INSERT,
   # so it cannot see a competing registration that has not committed yet. Two concurrent writes for
   # the same slug — a double-submitted registration form, a re-post on a slow connection, a second

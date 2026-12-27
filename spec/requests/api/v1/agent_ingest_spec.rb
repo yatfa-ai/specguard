@@ -209,6 +209,32 @@ RSpec.describe "POST /api/v1/repositories/:repository_id/ingest — the agent cr
       end
     end
 
+    # THE NAMED SPELLING OF THE SEGMENT (SPGD-2165) must record too — and it is the case most
+    # likely to regress silently: `%2F` stays ENCODED in `PATH_INFO` at this middleware layer, so
+    # the capture is the raw segment and the unescape into `Repository.find_by_handle` happens
+    # inside `#resolve_agent_repository`. The encoded form is what the fixture name needs — the
+    # `/` of `owner/name` is the one character the segment may not carry literally.
+    # @intent: { entity: "IngestRejection", action: "record at the named spelling of the agent path", behavior: "a boundary refusal at an encoded owner/name segment still records a row attributed to that repository", layer: "request" }
+    it "records a refusal posted to the agent route by encoded full name" do
+      expect do
+        agent_ingest("{ not json",
+                     path: "/api/v1/repositories/#{repository.github_full_name.sub('/', '%2F')}/ingest")
+      end.to change(IngestRejection, :count).by(1)
+
+      expect(IngestRejection.sole.repository).to eq(repository)
+    end
+
+    # And the same fence the numeric spelling sits behind: a name outside the key's set, and a
+    # handle the resolver refuses before any query (a NUL byte can never be part of a stored
+    # `github_full_name`, and the adapter raises out of a comparison handed one), leave no row.
+    # @intent: { entity: "IngestRejection", action: "refuse to attribute beyond the boundaries at the named spelling", behavior: "an unparseable body addressed by a name outside the set, or by a NUL-bearing handle, writes no rejection row and raises nothing", layer: "request" }
+    it "writes no row for a name outside the set or a handle the resolver refuses" do
+      expect { agent_ingest("{ not json", path: "/api/v1/repositories/acme%2Fclosed-for-key/ingest") }
+        .not_to change(IngestRejection, :count)
+      expect { agent_ingest("{ not json", path: "/api/v1/repositories/acme%00%2Fbilling/ingest") }
+        .not_to change(IngestRejection, :count)
+    end
+
     # The recorder must not become a write channel. A refusal the controller would have answered
     # 404/403 for leaves no row: the row claims "a delivery was refused for its payload", which is
     # false for a key that was never allowed to deliver.

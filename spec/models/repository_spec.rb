@@ -35,6 +35,44 @@ RSpec.describe Repository do
     expect(create_repository(github_full_name: "acme/billing-service").name).to eq("billing-service")
   end
 
+  # The route-segment resolver (SPGD-2165). The dispatch is the whole contract: a handle carrying
+  # `/` is a NAME (case-insensitive — the uniqueness rule on `github_full_name` is, and a lookup
+  # that was not would hide `acme/api` behind `Acme/API`), anything else is the numeric id the
+  # segment has always been, malformed strings included, and the NUL guard answers nil before the
+  # adapter can raise out of a comparison handed one. The examples pass the model itself as the
+  # scope — the unscoped spelling `RepositoryAuthorization#current_repository` uses; the scoped
+  # spellings (`accessible_by`, an agent key's set) are pinned at request level.
+  describe ".find_by_handle" do
+    let!(:repository) { create_repository(user: create_user(github_uid: "1001"), github_full_name: "acme/billing-service") }
+
+    # @intent: { entity: "Repository", action: "resolve by handle", behavior: "a slash-bearing handle finds the row by case-insensitive full name, including a mixed-case spelling", layer: "unit" }
+    it "resolves a slash-bearing handle by case-insensitive full name" do
+      expect(Repository.find_by_handle(Repository, "acme/billing-service")).to eq(repository)
+      expect(Repository.find_by_handle(Repository, "ACME/Billing-Service")).to eq(repository)
+    end
+
+    # @intent: { entity: "Repository", action: "resolve by handle", behavior: "a handle without a slash keeps the numeric find_by(id:) lookup, a string id included, and a miss is nil", layer: "unit" }
+    it "keeps the numeric id lookup for a handle without a slash" do
+      expect(Repository.find_by_handle(Repository, repository.id.to_s)).to eq(repository)
+      expect(Repository.find_by_handle(Repository, "not-an-id")).to be_nil
+    end
+
+    # @intent: { entity: "Repository", action: "resolve by handle", behavior: "a NUL-bearing handle answers nil without reaching the adapter's comparison, which would raise", layer: "unit" }
+    it "answers nil for a NUL-bearing handle instead of raising" do
+      expect(Repository.find_by_handle(Repository, "acme\u0000/billing-service")).to be_nil
+    end
+
+    # @intent: { entity: "Repository", action: "resolve by handle", behavior: "the lookup runs inside the scope it is handed, so a name outside the scope is nil and a member of the scope resolves", layer: "unit" }
+    it "resolves inside the scope it is handed" do
+      stranger = create_user(github_uid: "2002")
+      stranger_scope = stranger.repositories
+      theirs = create_repository(user: stranger, github_full_name: "acme/ledger")
+
+      expect(Repository.find_by_handle(stranger_scope, "acme/billing-service")).to be_nil
+      expect(Repository.find_by_handle(stranger_scope, theirs.id.to_s)).to eq(theirs)
+    end
+  end
+
   # @intent: { entity: "Repository", action: "normalize a pasted URL", behavior: "a pasted GitHub URL with scheme and .git suffix is stored as the bare org/repo string", layer: "unit" }
   it "normalizes a pasted GitHub URL down to org/repo" do
     repository = create_repository(github_full_name: "https://github.com/acme/billing-service.git")

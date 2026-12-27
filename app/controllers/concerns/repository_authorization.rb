@@ -57,7 +57,17 @@ module RepositoryAuthorization
   # that credential. Everything else passes a capability, and a reader who sees a call without one
   # is looking at the key-bound case.
   def current_repository(capability = nil)
-    @current_repository ||= Repository.find_by(id: params[:repository_id] || params[:id])
+    # The segment is a HANDLE, not only an id (SPGD-2165): `Repository.find_by_handle` keeps
+    # today's numeric `find_by(id:)` and adds the case-insensitive `owner/name` reading, so the
+    # members, api_keys, agent_keys, runs, ingest and coverage routes on the API tree — where the
+    # routes' constraints admit the segment — and their web siblings under
+    # `resources :repositories` all resolve a name the same way a numeric id resolves. The lookup
+    # is deliberately UNscoped here: this method resolves first and authorizes below, so a name
+    # outside the caller's reach is nil exactly as an id outside it is, and
+    # `authorize_repository!` answers both with the identical `ActiveRecord::RecordNotFound`.
+    # `Repository` documents the dispatch and its NUL guard.
+    @current_repository ||= Repository.find_by_handle(Repository.all,
+                                                      params[:repository_id] || params[:id])
 
     capability ? authorize_repository!(@current_repository, capability) : @current_repository
   end
