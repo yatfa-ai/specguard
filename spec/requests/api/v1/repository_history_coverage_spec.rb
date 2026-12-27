@@ -37,6 +37,16 @@ RSpec.describe "GET /api/v1/repository — history[].coverage", type: :request d
     create_test_run(repository: repository, commit_sha: commit_sha, branch: "main", created_at: created_at)
   end
 
+  # Twelve runs, each with its own report sized by its index, so every row's figures are
+  # distinguishable from its neighbours'.
+  def twelve_reported_runs
+    12.times do |i|
+      commit = "pagedrun#{i.to_s.rjust(4, '0')}"
+      create_run(commit, created_at: (12 - i).minutes.ago)
+      upload_coverage((1..i + 1).to_h { |j| ["a/f#{j}.rb", file(lines: [1, 0])] }, commit_sha: commit)
+    end
+  end
+
   def rows_by_commit(body) = body["history"].index_by { |row| row["commit_sha"] }
 
   # The run-detail half of the same figures: `latest_run.coverage.totals` for one named run.
@@ -146,16 +156,6 @@ RSpec.describe "GET /api/v1/repository — history[].coverage", type: :request d
   end
 
   describe "the window shapes" do
-    # Twelve runs, each with its own report sized by its index, so every row's figures are
-    # distinguishable from its neighbours'.
-    def twelve_reported_runs
-      12.times do |i|
-        commit = "pagedrun#{i.to_s.rjust(4, '0')}"
-        create_run(commit, created_at: (12 - i).minutes.ago)
-        upload_coverage((1..i + 1).to_h { |j| ["a/f#{j}.rb", file(lines: [1, 0])] }, commit_sha: commit)
-      end
-    end
-
     def operand_slice(block)
       block.slice("files", "lines_relevant", "lines_covered", "branches_total", "branches_covered")
     end
@@ -208,6 +208,25 @@ RSpec.describe "GET /api/v1/repository — history[].coverage", type: :request d
       end
       expect(get_repository["history"].length).to eq(10)
       expect(grouped.call.length).to eq(1)
+    end
+
+    # The `?runs_before=` site primes through its own call: an unprimed row falls back to
+    # `TestRun#coverage_totals`, which reads the SAME values one lookup per row, so only the
+    # statement count can tell a paged window that lost its priming. The page holds two rows,
+    # so a per-row fallback would issue two grouped statements, not one.
+    # @intent: { entity: "history coverage", action: "prime once on a paged window", behavior: "a ?runs_before= page of more than one row issues exactly one grouped coverage_reports statement", layer: "request" }
+    it "pays exactly one grouped coverage statement on a ?runs_before= page" do
+      twelve_reported_runs
+      cursor = get_repository["history_window"]["next_runs_before"].to_s
+      grouped = lambda do |query|
+        executed_sql { get_repository(query: query) }
+          .grep(/FROM "coverage_reports" LEFT OUTER JOIN "coverage_file_totals"/)
+          .grep(/GROUP BY "coverage_reports"\."id"/)
+      end
+
+      expect(get_repository(query: { runs_before: cursor })["history"].length).to eq(2)
+      expect(grouped.call({ runs_before: cursor }).length).to eq(1)
+      expect(grouped.call({ branch: "main" }).length).to eq(1)
     end
 
     # A repository CI never reported coverage for: the key stays present and null on every
