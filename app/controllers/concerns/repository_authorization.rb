@@ -67,7 +67,12 @@ module RepositoryAuthorization
 
     raise ActiveRecord::RecordNotFound,
           "No repository with that id is available to this key." if repository.nil? || !policy.member?
-    raise SpecGuard::NotAuthorized unless policy.can?(capability)
+
+    # The capability travels with the raise so the API's 403 handler (`Api::BaseController#
+    # render_not_authorized`) can name the missing right and the next step in the body it
+    # renders; the web tree maps the class to a status and reads neither, so carrying it here
+    # costs the web flow nothing.
+    raise SpecGuard::NotAuthorized.new(capability: capability) unless policy.can?(capability)
 
     repository
   end

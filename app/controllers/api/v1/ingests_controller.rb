@@ -154,7 +154,10 @@ class Api::V1::IngestsController < Api::BaseController
   #
   # `current_repository(:runs_ingest)` is the shared fork — 404 for a repository outside the key's
   # set (or no such repository), 403 for one inside it without `runs.ingest` — rendered by the
-  # base controller's `rescue_from`s.
+  # base controller's `rescue_from`s. The 403 names the missing permission and the next step
+  # (`Api::BaseController#render_not_authorized`); no separate wording is needed here because this
+  # gate funnels through the one raise site, and the agent message is the one that applies — an
+  # `sgk_` key never reaches this gate (its authentication IS its authorization).
   def authorize_agent_ingest!
     if request.path_parameters[:repository_id].blank?
       return render_bad_request(
