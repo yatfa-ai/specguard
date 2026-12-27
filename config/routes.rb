@@ -193,7 +193,19 @@ Rails.application.routes.draw do
       # untouched and stays the `sgk_` clients' route. Declared ahead of the plural-credential
       # routes below only for reading order; nothing here collides with them (`ingest` is not a
       # `repositories/:repository_id/<segment>` any of them declares).
-      post "repositories/:repository_id/ingest", to: "ingests#create"
+      # THE SEGMENT IS A HANDLE (SPGD-2165): every `repositories/:repository_id/...` route below —
+      # and the three `repositories/:id` member routes further down — carries
+      # `constraints: { ...: %r{[^/]+} }` so a repository can be NAMED as well as numbered. Rails'
+      # default segment pattern excludes "." and hands a trailing `.ext` to the format, so a dotted
+      # full name like `acme/foo.js` would never reach the resolver (`acme%2Ffoo.js` would even
+      # arrive split, as `id: "acme/foo"` with `format: "js"`); `[^/]+` reads the whole
+      # STILL-ENCODED segment, so `%2F` stays one segment — the router already delivered it that
+      # way under the default pattern — and dots stay inside the name. Child-record `:id` segments
+      # (a key id, a membership id, a run id) are deliberately NOT constrained: they stay numeric,
+      # and their controllers' own `find_by(id: params[:id])` lines are untouched.
+      post "repositories/:repository_id/ingest", to: "ingests#create",
+                                                 constraints: { repository_id: %r{[^/]+} }
+
       # THE AGENT CREDENTIAL'S COVERAGE UPLOAD (SPGD-2152) — the same fork the route above
       # carries, for the sibling endpoint: an `sga_` key covers a SET and cannot say which
       # repository a report belongs to, so the repository is a PATH SEGMENT here too, and the
@@ -201,7 +213,8 @@ Rails.application.routes.draw do
       # permission minted for a sibling of the same act. Declared in THIS block beside its
       # sibling (before the plural-credential routes) on the same reading-order grounds the
       # ingest note states; `coverage` collides with nothing here.
-      post "repositories/:repository_id/coverage", to: "coverages#create"
+      post "repositories/:repository_id/coverage", to: "coverages#create",
+                                                   constraints: { repository_id: %r{[^/]+} }
 
       # PLURAL, and a different credential from the singular route above — which is the whole
       # reason it is a separate controller rather than an `index` on that one. `/repository`
@@ -239,7 +252,8 @@ Rails.application.routes.draw do
       # The authorization is `RepositoryAuthorization`'s fork at `:repo_delete` — NOT `:owner`,
       # matching the web `RepositoriesController#destroy` exactly, because the two are the same
       # code now and a member granted `repo.delete` may remove a repository in either surface.
-      delete "repositories/:id", to: "user_repositories#destroy"
+      delete "repositories/:id", to: "user_repositories#destroy",
+                                 constraints: { id: %r{[^/]+} }
       # LISTING, MINTING, AND REVOKING A REPOSITORY'S OWN `sgk_` KEYS — mirroring the web nesting
       # (`resources :api_keys, only: %i[create destroy]` under `resources :repositories`) for the
       # two writes, WITHOUT the member `regenerate`: in-place rotation is ruled out of the API
@@ -252,18 +266,23 @@ Rails.application.routes.draw do
       # revoke names a row by id, and only this read serves the id (SPGD-993). It answers to the
       # same `keys.manage` gate its two siblings call, so the listing reaches nobody the writes
       # could not.
-      get "repositories/:repository_id/api_keys", to: "user_repository_api_keys#index"
-      post "repositories/:repository_id/api_keys", to: "user_repository_api_keys#create"
-      delete "repositories/:repository_id/api_keys/:id", to: "user_repository_api_keys#destroy"
-      # LISTING AND REVOKING A REPOSITORY'S `sga_` AGENT KEYS (SPGD-1004) — the API half SPGD-989
-      # scoped out and SPGD-993 fenced to this lane, so a `keys.manage` holder over a token (the
+      get "repositories/:repository_id/api_keys", to: "user_repository_api_keys#index",
+                                                  constraints: { repository_id: %r{[^/]+} }
+      post "repositories/:repository_id/api_keys", to: "user_repository_api_keys#create",
+                                                   constraints: { repository_id: %r{[^/]+} }
+      delete "repositories/:repository_id/api_keys/:id", to: "user_repository_api_keys#destroy",
+                                                         constraints: { repository_id: %r{[^/]+} }
+
+      # LISTING AND REVOKING A REPOSITORY'S `sga_` AGENT KEYS (SPGD-1004) — the API half SPGD-989      # scoped out and SPGD-993 fenced to this lane, so a `keys.manage` holder over a token (the
       # `sga_` automation principal, an `sgu_` key in a script) can finally complete the
       # offboarding arc the browser-only pair left open. The named-per-route shape the sgk_ trio
       # above uses, for the reason its comment states; the `:repository_id` segment is what
       # `RepositoryAuthorization#current_repository` reads, and the same `keys.manage` gate
       # answers both verbs — zero new authorization, same noun, one controller.
-      get "repositories/:repository_id/agent_keys", to: "user_repository_agent_keys#index"
-      delete "repositories/:repository_id/agent_keys/:id", to: "user_repository_agent_keys#destroy"
+      get "repositories/:repository_id/agent_keys", to: "user_repository_agent_keys#index",
+                                                    constraints: { repository_id: %r{[^/]+} }
+      delete "repositories/:repository_id/agent_keys/:id", to: "user_repository_agent_keys#destroy",
+                                                           constraints: { repository_id: %r{[^/]+} }
       # THE VERIFY HALF (SPGD-1023) — the still-presented triage the stamp writer already writes
       # evidence for: which RETAINED revoked keys were last seen arriving at the API. Live-only
       # stays the inventory's rule (SPGD-804); this read is a question about retained rows, the
@@ -271,7 +290,8 @@ Rails.application.routes.draw do
       # `keys.manage` gate — the revoker is the one role that needs to know whether
       # offboarding actually took. See `Api::V1::UserRepositoryAgentKeysController#presented_revoked`.
       get "repositories/:repository_id/agent_keys/presented_revoked",
-          to: "user_repository_agent_keys#presented_revoked"
+          to: "user_repository_agent_keys#presented_revoked",
+          constraints: { repository_id: %r{[^/]+} }
       # DELETING ONE RUN (SPGD-2014) — the API half of the web surface's `resources :runs,
       # only: %i[destroy]` (SPGD-812), through the SAME `:repo_delete` gate that verb already
       # carries, so the API cannot be cheaper than the browser. The body that makes the route
@@ -287,7 +307,8 @@ Rails.application.routes.draw do
       # `:repository_id`, so no member `:id` route can swallow it — but keeping every
       # `:repository_id`-named route above the two greedy ones is what keeps that property true
       # by construction. Do not sort these routes.
-      delete "repositories/:repository_id/runs/:id", to: "user_repository_runs#destroy"
+      delete "repositories/:repository_id/runs/:id", to: "user_repository_runs#destroy",
+                                                     constraints: { repository_id: %r{[^/]+} }
       # ONE REPOSITORY, BY NAME, FOR THE PERSON HOLDING THE KEY — the reading `get "repositories"`
       # above stops one grain short of. That one lists what a person may open and serves six identity
       # fields per row; this opens one and serves the whole overview.
@@ -309,7 +330,8 @@ Rails.application.routes.draw do
       # they may open, the agent by the key's own set. See `AgentApiKey` and `AgentApiKeyPolicy`.
       # The BODY is shared regardless, by `RepositoryOverview` rather than by a shared credential;
       # see that class.
-      get "repositories/:id", to: "user_repositories#show"
+      get "repositories/:id", to: "user_repositories#show",
+                              constraints: { id: %r{[^/]+} }
       # RENAMING ONE — the mutating counterpart of `#show` above, over the same `sgu_` credential
       # and through the same grant-backed `RepositoryRegistration` `#create` redeems. Declared in
       # THIS block for the reason the note directly above states: `:id` is greedy and must stay
@@ -318,7 +340,8 @@ Rails.application.routes.draw do
       # Renaming is pure metadata — api_keys, test_runs and spec_intents are keyed by
       # repository_id, so none are touched. That is the whole point: the alternative
       # (remove + re-register) destroys every key and all telemetry.
-      patch "repositories/:id", to: "user_repositories#update"
+      patch "repositories/:id", to: "user_repositories#update",
+                                constraints: { id: %r{[^/]+} }
       # MANAGING A REPOSITORY'S MEMBERS over the `sgu_` surface (SPGD-875) — list, add by handle,
       # edit permissions, revoke — mirroring the web nesting (`resources :memberships` under
       # `resources :repositories`) in the named-per-route shape `user_repository_api_keys` uses
@@ -337,10 +360,14 @@ Rails.application.routes.draw do
       # The `:repository_id` segment is what `RepositoryAuthorization#current_repository` reads;
       # the `:id` on the member routes is a MEMBERSHIP id, scoped to the repository by the
       # controller's `find_membership!` — a foreign repository's membership id answers 404 there.
-      get "repositories/:repository_id/members", to: "user_repository_members#index"
-      post "repositories/:repository_id/members", to: "user_repository_members#create"
-      patch "repositories/:repository_id/members/:id", to: "user_repository_members#update"
-      delete "repositories/:repository_id/members/:id", to: "user_repository_members#destroy"
+      get "repositories/:repository_id/members", to: "user_repository_members#index",
+                                                 constraints: { repository_id: %r{[^/]+} }
+      post "repositories/:repository_id/members", to: "user_repository_members#create",
+                                                  constraints: { repository_id: %r{[^/]+} }
+      patch "repositories/:repository_id/members/:id", to: "user_repository_members#update",
+                                                       constraints: { repository_id: %r{[^/]+} }
+      delete "repositories/:repository_id/members/:id", to: "user_repository_members#destroy",
+                                                        constraints: { repository_id: %r{[^/]+} }
     end
   end
 

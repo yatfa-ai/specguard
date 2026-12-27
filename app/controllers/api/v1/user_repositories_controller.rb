@@ -186,7 +186,7 @@ class Api::V1::UserRepositoriesController < Api::BaseController
   end
 
   # ONE REPOSITORY, IN FULL — the same overview `GET /api/v1/repository` serves an `sgk_` caller,
-  # for a repository this PERSON may open, named by id rather than by a credential.
+  # for a repository this PERSON may open, named by a URL segment rather than by a credential.
   #
   # ## Why the body is not written here
   #
@@ -228,8 +228,15 @@ class Api::V1::UserRepositoriesController < Api::BaseController
   # registered is a 500, and "no such id" is an ordinary answer rather than an exception. It also
   # makes criterion 4 fall out for free — a malformed id (`"abc"`, `"9' OR 1=1"`) casts to no
   # integer, matches no row and lands on the same 404, with no raise and no special-casing.
+  #
+  # THE SEGMENT IS A HANDLE, NOT ONLY AN ID (SPGD-2165): `Repository.find_by_handle` reads the
+  # segment as the numeric id it always was, or — when it carries a `/` — as the case-insensitive
+  # `github_full_name`, so a client that knows the name can open the repository without a
+  # `#index` round trip to learn an id first. The lookup stays INSIDE `authorized_repositories`,
+  # so a name outside the boundary answers this same 404, indistinguishable from an unreachable
+  # id; `Repository` documents the dispatch and its NUL guard.
   def show
-    repository = authorized_repositories.find_by(id: params[:id])
+    repository = Repository.find_by_handle(authorized_repositories, params[:id])
 
     return render_not_found("No repository with that id is available to this key.") if repository.nil?
 

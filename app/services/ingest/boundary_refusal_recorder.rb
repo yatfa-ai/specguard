@@ -82,10 +82,17 @@ module Ingest
     # rather than testing this string for equality outright.
     INGEST_PATH = "/api/v1/ingest"
 
-    # The agent credential's address (SPGD-984): the repository is the segment. Anchored and
-    # numeric so `/api/v1/repositories/12/ingest/extra` and `/api/v1/repositories/abc/ingest` are
-    # not this endpoint (the router would not dispatch the first; the second names nothing).
-    AGENT_INGEST_PATH = %r{\A/api/v1/repositories/(?<repository_id>\d+)/ingest\z}
+    # The agent credential's address (SPGD-984): the repository is the segment. Anchored so
+    # `/api/v1/repositories/12/ingest/extra` is not this endpoint. The segment is a HANDLE, not
+    # only a numeric id (SPGD-2165): the same routes the controller answers now carry a
+    # `owner/name` spelling, and `%2F` stays ENCODED in `PATH_INFO` at this layer — the router
+    # unescapes captures, this env read does not — so the capture is `[^/]+` over the raw segment
+    # and `#resolve_agent_repository` unescapes it with `Rack::Utils.unescape_path` before the
+    # same `Repository.find_by_handle` lookup the controller's `current_repository` runs. A
+    # segment that names nothing (`abc`) or cannot be stored (a NUL-bearing one — see
+    # `Repository::NUL`) answers nil here exactly as the controller answers it 404, so it still
+    # writes no row: nothing above this class decides a repository exists.
+    AGENT_INGEST_PATH = %r{\A/api/v1/repositories/(?<repository_handle>[^/]+)/ingest\z}
 
     # `Api::BaseController#bearer_token`'s pattern, verbatim.
     BEARER_PATTERN = /\ABearer\s+(?<token>.+)\z/i
@@ -134,9 +141,11 @@ module Ingest
 
     def ingest_path? = normalized_path == INGEST_PATH
 
-    # The repository id the PATH names on the agent route, or nil when the path is not that route.
-    def agent_path_repository_id
-      normalized_path.match(AGENT_INGEST_PATH)&.[](:repository_id)
+    # The repository handle the PATH names on the agent route, or nil when the path is not that
+    # route. Still URL-ENCODED — `PATH_INFO` carries the raw segment and the router unescapes only
+    # its own captures (SPGD-2165) — so the unescape happens with the resolution below.
+    def agent_path_repository_handle
+      normalized_path.match(AGENT_INGEST_PATH)&.[](:repository_handle)
     end
 
     # Nil at every limb that `Api::BaseController` would have answered with a 401, a 404 or a 403:
@@ -159,8 +168,9 @@ module Ingest
 
       if ingest_path? && token.start_with?(ApiKey::TOKEN_PREFIX)
         ApiKey.authenticate(token)&.repository
-      elsif (repository_id = agent_path_repository_id) && token.start_with?(AgentApiKey::TOKEN_PREFIX)
-        resolve_agent_repository(AgentApiKey.authenticate(token), repository_id)
+      elsif (repository_handle = agent_path_repository_handle) &&
+            token.start_with?(AgentApiKey::TOKEN_PREFIX)
+        resolve_agent_repository(AgentApiKey.authenticate(token), repository_handle)
       end
     end
 
@@ -171,10 +181,14 @@ module Ingest
     # that says it was a delivery refused for its payload: a key writing rows into a repository it
     # may not even open would turn the Rejected-deliveries panel into a write channel for anyone
     # holding any agent key.
-    def resolve_agent_repository(key, repository_id)
+    #
+    # The handle resolves through `Repository.find_by_handle` — the same dispatch the controller's
+    # `current_repository` answers the segment with (SPGD-2165): numeric id or `owner/name`,
+    # unescaped out of the still-encoded `PATH_INFO` segment first.
+    def resolve_agent_repository(key, handle)
       return nil if key.nil?
 
-      repository = Repository.find_by(id: repository_id)
+      repository = Repository.find_by_handle(Repository.all, Rack::Utils.unescape_path(handle))
       return nil if repository.nil?
 
       policy = AgentApiKeyPolicy.new(key, repository)
