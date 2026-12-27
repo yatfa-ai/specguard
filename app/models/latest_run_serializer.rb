@@ -633,18 +633,22 @@ class LatestRunSerializer
   # The limit is the clamped `?limit=` ask when one is sent, else
   # `CoverageDirectoryTotals::DEFAULT_LIMIT` — read through the overview the way every
   # ask-honouring block here does, never re-read from `params`, which this class deliberately
-  # does not hold.
+  # does not hold. The three reads themselves (report, totals, rollup) are `RunCoverage`'s,
+  # shared with the dashboard's "What is exercised" section so the two surfaces cannot
+  # disagree about a run's coverage; what stays here is the hash this endpoint serves around
+  # them.
   def serialized_coverage
-    report = test_run.coverage_reports.first
-    return nil unless report
-
     limit = overview.requested_limit || CoverageDirectoryTotals::DEFAULT_LIMIT
-    directories = CoverageDirectoryTotals.for(report, limit: limit)
+    snapshot = RunCoverage.for(test_run, limit: limit)
+    return nil unless snapshot
+
+    report = snapshot.report
+    directories = snapshot.directory_totals
 
     {
       received_at: report.received_at.iso8601,
       commit_sha: report.commit_sha,
-      totals: report.totals,
+      totals: snapshot.totals,
       directories: {
         rows: directories.rows.map do |row|
           { path: row.path, files: row.files, lines_relevant: row.lines_relevant,

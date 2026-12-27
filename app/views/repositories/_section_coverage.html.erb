@@ -1,0 +1,14 @@
+<%# WHAT IS EXERCISED — the line/branch coverage report CI measured and uploaded for THIS run
+    (`POST /api/v1/coverage`, SPGD-2152), at the whole-suite grain and rolled up by source area.
+    SpecGuard never runs or instruments coverage; this section renders what a client sent and the
+    platform stored, so it appears only when THIS run carries a report — never a fallback to an
+    older run's measurement, and never for a run whose client sent none. Every figure is an
+    operand beside its denominator, never a percentage, a rate or a verdict. %>
+<section class="rc-section" id="coverage" aria-labelledby="coverage-h">
+  <div class="rc-section-head">
+    <h2 class="text-app-h2" id="coverage-h">What is exercised</h2>
+    <p>The line and branch coverage CI reported for this run, overall and by source area.</p>
+  </div>
+  <%= render "repositories/coverage_report" -%>
+  <%= render "repositories/coverage_directories" -%>
+</section>

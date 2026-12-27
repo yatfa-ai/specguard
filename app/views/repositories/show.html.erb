@@ -46,6 +46,7 @@
     <% end %>
     <% sections << ["annotations", "What is not annotated", nil] %>
     <% sections << ["duplicates", "What is duplicated", nil] %>
+    <% sections << ["coverage", "What is exercised", nil] if @coverage %>
     <% sections << ["runs", "Runs", nil] %>
   <% end %>
   <% sections << ["delivery", "Delivery",
@@ -73,6 +74,7 @@
     <%= render "repositories/section_unstable" %>
     <%= render "repositories/section_annotations" %>
     <%= render "repositories/section_duplicates" %>
+    <%= render "repositories/section_coverage" if @coverage %>
     <%= render "repositories/section_runs" %>
   <% else %>
     <%= render "repositories/onboarding", has_api_keys: has_api_keys, manage_keys: manage_keys %>

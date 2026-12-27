@@ -1,0 +1,73 @@
+<%# == WHERE THIS RUN'S REPORTED COVERAGE SITS, BY SOURCE AREA
+        The per-directory table of the "What is exercised" section: the report's counted SOURCE
+        files rolled up onto their immediate parent directories, ranked as the API's
+        `latest_run.coverage.directories` ranks them — most uncovered lines first, path ascending
+        — through the same `CoverageDirectoryTotals` rollup, so the table cannot disagree with
+        the JSON about an area.
+
+        Operands only, like every panel on this page that could be misread as a score: each row
+        carries lines covered OF the lines relevant and branches covered OF the branches
+        reported, and never a percentage or a good/bad reading. A dash in the Branches column
+        means NO file of that area carried branch data — not reported, never zero; an area whose
+        files measured branches and found none shows a real 0.
+
+        `directory_count` states the truncation in the note below, because a capped list whose
+        length happens to equal a limit the reader cannot see must not wear the shape of a
+        complete one. No drill-in hangs off a row yet: per-file detail is a later slice. %>
+<% if @coverage %>
+      <% directories = @coverage.directory_totals %>
+      <%= render UI::PanelComponent.new(title: "Coverage by area", id: "coverage-directories") do %>
+        <% if directories.rows.empty? %>
+          <%= render UI::EmptyStateComponent.new(
+                title: "No files in this report",
+                description: "CI uploaded a report with an empty coverage map, so there is no " \
+                             "source file and no area to rank here. The totals above are a " \
+                             "measured zero from that report — not a missing measurement."
+              ) %>
+        <% else %>
+          <%= render UI::NoteComponent.new(summary: "How to read this", id: "coverage-directories-basis") do %>
+            <% if directories.truncated? %>
+              The <%= number_with_delimiter(directories.rows.size) %> areas holding the most
+              uncovered lines, of the <%= number_with_delimiter(directories.directory_count) %>
+              this report touched — most uncovered lines first, then path
+            <% else %>
+              All <%= number_with_delimiter(directories.directory_count) %>
+              <%= "area".pluralize(directories.directory_count) %> this report touched — most
+              uncovered lines first, then path
+            <% end %>
+            — each of the report's counted SOURCE files summed onto its immediate parent
+            directory, so a file at the repository root sits under <code>.</code> and the areas
+            sit side by side rather than inside one another. These are SOURCE areas — where the
+            measured code lives — and not the spec areas the other panels on this page group;
+            the two populations never match and nothing here joins them.
+            Every cell is an operand beside its denominator, never a percentage or a verdict.
+            The Branches column shows a dash where NO file of the area carried branch data — not
+            reported, which is a different fact from zero branches covered; a file that measured
+            branches and found none contributes a real 0.
+          <% end %>
+          <%= render UI::TableComponent.new(
+                columns: ["Source area", { label: "Files", end: true }, { label: "Lines covered", end: true },
+                          { label: "Branches covered", end: true }],
+                describedby: "coverage-directories-basis", sortable: true) do %>
+            <% directories.rows.each do |row| %>
+              <tr>
+                <td><span class="font-mono text-xs [overflow-wrap:anywhere]"><%= row.path %></span></td>
+                <td class="num mute" data-sort="<%= row.files %>"><%= number_with_delimiter(row.files) %></td>
+                <td class="num" data-sort="<%= row.lines_covered %>">
+                  <%= number_with_delimiter(row.lines_covered) %> of
+                  <%= number_with_delimiter(row.lines_relevant) %> relevant
+                </td>
+                <td class="num" data-sort="<%= row.branches_covered if row.branches_total %>">
+                  <% if row.branches_total %>
+                    <%= number_with_delimiter(row.branches_covered) %> of
+                    <%= number_with_delimiter(row.branches_total) %> reported
+                  <% else %>
+                    <span class="text-app-content-secondary">—</span>
+                  <% end %>
+                </td>
+              </tr>
+            <% end %>
+          <% end %>
+        <% end %>
+      <% end %>
+    <% end %>
