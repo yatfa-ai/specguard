@@ -348,6 +348,11 @@ class LatestRunSerializer
       # a later dashboard panel read, for the query contract: one aggregate statement, no
       # per-row reads, constant in the report's size.
       #
+      # `files` is the same report one grain down: its SOURCE files ranked by uncovered lines
+      # descending, path ascending, cut at the same applied limit, with `file_count` counted
+      # before the cut. Its branch pair is `null` for a file that sent no `branches` key and a
+      # real 0 for one that measured none. See `CoverageFileTotals`.
+      #
       # FULL DEPTH ONLY, like every rollup and drill-in above it: the list entry is a run-level
       # scan across repositories, and fanning a capped per-report rollup out over an
       # unpaginated list is exactly what `shards` stays nested for. `latest_run.coverage` names
@@ -646,6 +651,7 @@ class LatestRunSerializer
 
     report = snapshot.report
     directories = snapshot.directory_totals
+    files = snapshot.file_totals
 
     {
       received_at: report.received_at.iso8601,
@@ -658,6 +664,14 @@ class LatestRunSerializer
             branches_covered: row.branches_covered }
         end,
         directory_count: directories.directory_count,
+        limit: limit
+      },
+      files: {
+        rows: files.rows.map do |row|
+          { path: row.path, lines_relevant: row.lines_relevant, lines_covered: row.lines_covered,
+            branches_total: row.branches_total, branches_covered: row.branches_covered }
+        end,
+        file_count: files.file_count,
         limit: limit
       }
     }

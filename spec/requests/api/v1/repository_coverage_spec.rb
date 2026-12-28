@@ -82,13 +82,15 @@ RSpec.describe "GET /api/v1/repository — latest_run.coverage", type: :request 
       block = coverage
 
       expect(block["totals"]).to eq(accepted.except("test_run_id", "coverage_report_id"))
-      expect(block.keys).to contain_exactly("received_at", "commit_sha", "totals", "directories")
+      expect(block.keys).to contain_exactly("received_at", "commit_sha", "totals", "directories",
+                                        "files")
       expect(block["commit_sha"]).to eq("feedfacecafebabe")
       expect(block["received_at"]).to be_present
       # The rollup is present beside the totals even on a single-directory report — the shape is
       # unconditional, and `directory_count` is what tells a client the list is complete.
       expect(block["directories"].keys).to contain_exactly("rows", "directory_count", "limit")
       expect(block["directories"]["directory_count"]).to eq(1)
+      expect(block["files"].keys).to contain_exactly("rows", "file_count", "limit")
     end
 
     # @intent: { entity: "latest_run.coverage", action: "serve the claimed commit", behavior: "commit_sha is the report's claim, which can differ from the run's own sha when the run was named by ci_run_id", layer: "request" }
@@ -181,6 +183,72 @@ RSpec.describe "GET /api/v1/repository — latest_run.coverage", type: :request 
         expect(directories["rows"].size).to eq(10)
         expect(directories["directory_count"]).to eq(12)
         expect(directories["limit"]).to eq(10)
+      end
+    end
+
+    describe "the file list" do
+      # @intent: { entity: "latest_run.coverage", action: "rank files by uncovered lines", behavior: "files.rows serve each source file ordered by uncovered lines descending then path ascending, with file_count counting every file in the report", layer: "request" }
+      it "orders by uncovered lines then path and counts every file" do
+        upload_coverage({ "lib/zz.rb" => file(lines: [0, 1]),
+                          "lib/aa.rb" => file(lines: [0, 1]),
+                          "app/big.rb" => file(lines: [0, 0, 0, 1]),
+                          "full.rb" => file(lines: [1, 1]) })
+
+        files = coverage["files"]
+
+        expect(files["rows"].map { |row| row["path"] }).to eq(%w[app/big.rb lib/aa.rb lib/zz.rb full.rb])
+        expect(files["rows"].first).to eq("path" => "app/big.rb", "lines_relevant" => 4,
+                                          "lines_covered" => 1, "branches_total" => nil,
+                                          "branches_covered" => nil)
+        expect(files["file_count"]).to eq(4)
+        expect(files["limit"]).to eq(10)
+      end
+
+      # @intent: { entity: "latest_run.coverage", action: "cap the file list", behavior: "the file list serves ten rows by default, narrows to the limit ask and keeps file_count counted before the cut", layer: "request" }
+      it "caps at ten by default and narrows with the limit ask, keeping file_count" do
+        upload_coverage((1..12).to_h { |i| ["src/f#{format('%02d', i)}.rb", file(lines: [0])] })
+
+        default = coverage["files"]
+        expect(default["rows"].size).to eq(10)
+        expect(default["file_count"]).to eq(12)
+        expect(default["limit"]).to eq(10)
+
+        narrowed = coverage(query: { limit: "1" })["files"]
+        expect(narrowed["rows"].size).to eq(1)
+        expect(narrowed["file_count"]).to eq(12)
+        expect(narrowed["limit"]).to eq(1)
+      end
+
+      # @intent: { entity: "latest_run.coverage", action: "keep a file's branch pair nil or zero", behavior: "a file with no branches key serves null on its branch pair while a file with an empty branches array serves zeros", layer: "request" }
+      it "serves null for a file with no branches key and 0/0 for an empty branches array" do
+        upload_coverage({ "a/silent.rb" => file(lines: [0, 0, 0]),
+                          "a/zero.rb" => file(lines: [0, 0], branches: []),
+                          "a/some.rb" => file(lines: [0], branches: [{ "coverage" => 1 },
+                                                                      { "coverage" => 0 }]) })
+
+        rows = coverage["files"]["rows"].index_by { |row| row["path"] }
+
+        expect(rows["a/silent.rb"].values_at("branches_total", "branches_covered")).to eq([nil, nil])
+        expect(rows["a/zero.rb"].values_at("branches_total", "branches_covered")).to eq([0, 0])
+        expect(rows["a/some.rb"].values_at("branches_total", "branches_covered")).to eq([2, 1])
+      end
+
+      # The cost half: the file list is ONE statement of its own — recognisable by the per-file
+      # ranking it orders by — and the block's total number of coverage_file_totals statements
+      # does not grow with the report, so there are no per-row reads.
+      # @intent: { entity: "latest_run.coverage", action: "read files in one aggregate query", behavior: "the coverage block issues exactly one per-file ranking statement and its coverage_file_totals statement count is the same at one file as at fifteen", layer: "request" }
+      it "adds exactly one per-file statement, constant in the report's size" do
+        file_list = /ORDER BY \(lines_relevant - lines_covered\) DESC/
+
+        upload_coverage({ "a.rb" => file(lines: [0]) })
+        small = queries_against("coverage_file_totals") { get_repository }
+
+        upload_coverage((1..15).to_h { |i| ["d#{i}/f.rb", file(lines: [0])] })
+        big = queries_against("coverage_file_totals") { get_repository }
+
+        expect(small.count { |sql| sql.match?(file_list) }).to eq(1)
+        expect(big.count { |sql| sql.match?(file_list) }).to eq(1)
+        expect(big.size).to eq(small.size)
       end
     end
 

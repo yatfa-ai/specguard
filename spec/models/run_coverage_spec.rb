@@ -84,5 +84,18 @@ RSpec.describe RunCoverage do
       expect(described_class.for(run, limit: 1).directory_totals.rows.size).to eq(1)
       expect(described_class.for(run, limit: 1).directory_totals.directory_count).to eq(2)
     end
+
+    # @intent: { entity: "RunCoverage", action: "serve the file list", behavior: "file_totals is the report's CoverageFileTotals list cut at the same limit the caller asks for, read only when asked", layer: "unit" }
+    it "serves the report's file list at the caller's limit, read only on ask" do
+      snapshot = nil
+      built = queries_against(/FROM "coverage_file_totals"/) { snapshot = described_class.for(run, limit: 1) }
+
+      # Building the reader reads the area rollup (one statement) and not the file list.
+      expect(built.grep(/OVER \(\)/).size).to eq(1)
+      expect(built.grep(/ORDER BY \(lines_relevant - lines_covered\)/).size).to eq(0)
+      expect(snapshot.file_totals).to be_a(CoverageFileTotals)
+      expect(snapshot.file_totals.rows.map(&:path)).to eq(%w[a/b/x.rb])
+      expect(snapshot.file_totals.file_count).to eq(2)
+    end
   end
 end

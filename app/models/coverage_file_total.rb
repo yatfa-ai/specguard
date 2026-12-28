@@ -79,4 +79,30 @@ class CoverageFileTotal < ApplicationRecord
              Arel.sql("SUM(branches_total)"), Arel.sql("SUM(branches_covered)"),
              Arel.sql("COUNT(*) OVER ()"))
   end
+
+  # One report's SOURCE files, least covered first — the read behind `CoverageFileTotals.for`,
+  # the per-file grain of `directory_totals_in` and under the same division of labour: the query
+  # here, the shape on the presenter.
+  #
+  # ONE STATEMENT, CONSTANT IN THE REPORT'S SIZE — no grouping, capped, no second pass and no
+  # per-row reads. `where(coverage_report_id:)` is served by the unique
+  # `(coverage_report_id, source_path)` index. The ranking quantity is the file's UNCOVERED
+  # lines, `lines_relevant - lines_covered`, descending, path ascending as the tie-break; both
+  # operands are `NOT NULL`, so there is no NULLS-first question.
+  #
+  # The branch pair is plucked as stored: NULL when the file sent no `branches` key, a real 0
+  # when it measured branches and found none. Nothing here coalesces it.
+  #
+  # `COUNT(*) OVER ()` is evaluated before `LIMIT`, so the file count rides every tuple of the
+  # same pass the rows are cut from and cannot describe a different row set from the one listed.
+  #
+  # @return [Array<Array>] one tuple per file, in ranking order: the path, its four operands,
+  #   and the pre-LIMIT file count at {CoverageFileTotals::FILE_COUNT_INDEX}.
+  def self.file_totals_in(coverage_report, limit:)
+    where(coverage_report_id: coverage_report.id)
+      .order(Arel.sql("(lines_relevant - lines_covered) DESC"), :source_path)
+      .limit(limit)
+      .pluck(:source_path, :lines_relevant, :lines_covered, :branches_total, :branches_covered,
+             Arel.sql("COUNT(*) OVER ()"))
+  end
 end

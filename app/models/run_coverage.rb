@@ -4,7 +4,8 @@
 # `latest_run.coverage` block (`LatestRunSerializer#serialized_coverage`) and the repository
 # page's "What is exercised" section (`RepositoryDashboard`). The three reads a reader of that
 # block makes — the report by its unique `test_run_id` index, `CoverageReport#totals` over the
-# report's own file rows, and `CoverageDirectoryTotals.for`'s single grouped statement — live
+# report's own file rows, `CoverageDirectoryTotals.for`'s single grouped statement and, for the
+# API, `CoverageFileTotals.for`'s single ranked statement — live
 # here rather than beside each consumer, so the page and the JSON cannot disagree about what a
 # run's coverage is: one lookup, one aggregation, one rollup, and each surface renders them in
 # its own shape.
@@ -33,12 +34,21 @@ class RunCoverage
     report = test_run.coverage_reports.first
     return nil unless report
 
-    new(report: report, directory_totals: CoverageDirectoryTotals.for(report, limit: limit))
+    new(report: report, directory_totals: CoverageDirectoryTotals.for(report, limit: limit),
+        limit: limit)
   end
 
-  def initialize(report:, directory_totals:)
+  def initialize(report:, directory_totals:, limit: CoverageDirectoryTotals::DEFAULT_LIMIT)
     @report = report
     @directory_totals = directory_totals
+    @limit = limit
+  end
+
+  # The report's least-covered SOURCE files — a `CoverageFileTotals`, cut at the same `limit`
+  # the area rollup was. Read on first ask and not at construction: the repository page renders
+  # only the area table, and building this eagerly would charge it a statement it never uses.
+  def file_totals
+    @file_totals ||= CoverageFileTotals.for(report, limit: @limit)
   end
 
   # THE ONE AGGREGATION: `CoverageReport#totals` over the report's own file rows — the same
