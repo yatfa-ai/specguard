@@ -1085,6 +1085,211 @@ specguard-lint: checked 3 @intent annotations, 1 malformed</pre>
     </div>
   <% end %>
 
+  <%# == COVERAGE (OPTIONAL) — `POST /api/v1/coverage` (SPGD-2172)
+      The contract here is transcribed from `Api::V1::CoveragesController`,
+      `CoverageIngest::Payload` and `CoverageIngest::RunResolver`, and the worked body is a fixture
+      (`IntegrationGuideHelper::COVERAGE_EXAMPLE_PAYLOAD`) that `spec/requests/integration_guide_spec.rb`
+      reads back off this rendered HTML and POSTs to the live endpoint, like the ingest one above.
+      Counts stay out of the prose on purpose — the one bound on this page is read off
+      `CoverageIngest::Payload::MAX_FILES` — so a changed limit cannot leave a stale sentence. %>
+  <%= render UI::PanelComponent.new(title: "Coverage (optional)", id: "coverage") do %>
+    <div class="space-y-6">
+      <p class="text-sm text-app-content-secondary">
+        If your CI already measures line and branch coverage, it can upload that report for a run
+        SpecGuard already holds, and the report is shown beside the run. SpecGuard
+        <strong class="text-app-content">produces and instruments nothing</strong> — it never runs
+        your suite for coverage and never reads your source — and a report is optional: a run with
+        none is complete, and nothing else on this page depends on one.
+      </p>
+
+      <div class="space-y-2">
+        <p class="section-label text-app-content-secondary">The request</p>
+        <%= render UI::DefListComponent.new(rows: [
+              ["Method and URL", "POST #{endpoint}/api/v1/coverage"],
+              ["Authorization", "Bearer &lt;your sgk_ key&gt;".html_safe],
+              ["Content-Type", "application/json"]
+            ]) %>
+        <p class="text-xs text-app-muted">
+          The body names the run the report belongs to, and that run must <em>already exist</em>:
+          post the run to <code>/api/v1/ingest</code> first. <code>commit_sha</code> is required and
+          attaches the report to the newest run at that commit. <code>ci_run_id</code> is optional,
+          and when present it names that exact run — it never falls back to the commit, so a
+          <code>ci_run_id</code> that matches nothing is refused rather than filed on a different
+          run. Posting a report for a run that already has one replaces it.
+        </p>
+      </div>
+
+      <div class="space-y-2" id="coverage-agent-key-route">
+        <p class="section-label text-app-content-secondary">Posting with an agent key</p>
+        <%= render UI::DefListComponent.new(rows: [
+              ["Method and URL", "POST #{endpoint}/api/v1/repositories/<repository id>/coverage"],
+              ["Authorization", "Bearer &lt;your sga_ key&gt;".html_safe],
+              ["Key must hold", RepositoryMembership::RUNS_INGEST]
+            ]) %>
+        <p class="text-xs text-app-muted">
+          The same shape as <a href="#agent-key-route" class="underline">the ingest route for agent
+          keys</a>, and the same permission — a coverage report is telemetry delivered into a run, so
+          no separate right exists for it. The segment-less <code>/api/v1/coverage</code> answers an
+          <code>sga_</code> key with a <code>400</code> that names this form. A <code>sgu_</code>
+          person key is refused <code>401</code> on both routes.
+        </p>
+      </div>
+
+      <div class="space-y-2">
+        <p class="section-label text-app-content-secondary">The shape that is accepted</p>
+        <p class="text-sm text-app-content-secondary">
+          SimpleCov's JSON-formatter form — the <code>coverage.json</code> a formatter writes. A
+          <code>coverage</code> object maps each repo-relative source path to one file's entry:
+        </p>
+        <%= render UI::TableComponent.new(columns: ["Field", "Required", "Rule"]) do %>
+          <tr>
+            <td class="px-3 py-2 font-mono text-xs text-app-content">lines</td>
+            <td class="px-3 py-2 text-xs text-app-content">yes</td>
+            <td class="px-3 py-2 text-app-content-secondary">
+              An array with one entry per line: <code>null</code> for a line that is not relevant,
+              otherwise a non-negative integer hit count.
+            </td>
+          </tr>
+          <tr>
+            <td class="px-3 py-2 font-mono text-xs text-app-content">branches</td>
+            <td class="px-3 py-2 text-xs text-app-muted">no</td>
+            <td class="px-3 py-2 text-app-content-secondary">
+              An <em>array</em> of objects, each carrying an integer <code>coverage</code> hit
+              count. Any other key on a branch (<code>type</code>, <code>start_line</code> …) is
+              ignored. Leave the key out for a file with no branch data: absent is stored as
+              <em>not reported</em>, never as <code>0</code>.
+            </td>
+          </tr>
+        <% end %>
+        <p class="text-xs text-app-muted">
+          A path must be repo-relative: an absolute path or a <code>..</code> segment is refused,
+          and two spellings of one path (<code>./a.py</code> and <code>a.py</code>) are refused as
+          duplicates rather than stored twice. A report may name at most
+          <strong class="text-app-content"><%= CoverageIngest::Payload::MAX_FILES %></strong> files;
+          an empty <code>coverage</code> object is a valid, empty report.
+        </p>
+      </div>
+
+      <div class="space-y-2" id="coverage-refused">
+        <p class="section-label text-app-content-secondary">What is refused, and what to send instead</p>
+        <%= render UI::TableComponent.new(columns: ["You sent", "Do this instead"]) do %>
+          <tr>
+            <td class="px-3 py-2 text-app-content-secondary">
+              SimpleCov's raw <code>.resultset.json</code>, where <code>branches</code> is an
+              <em>object</em>
+            </td>
+            <td class="px-3 py-2 text-app-content-secondary">
+              Send the formatter's <code>coverage.json</code> instead — <code>branches</code> as an
+              array of objects.
+            </td>
+          </tr>
+          <tr>
+            <td class="px-3 py-2 text-app-content-secondary">
+              The string <code>"ignored"</code> in <code>lines</code>
+            </td>
+            <td class="px-3 py-2 text-app-content-secondary">
+              Map those entries to <code>null</code> before posting. An excluded line is not a
+              relevant line, so nothing is lost.
+            </td>
+          </tr>
+          <tr>
+            <td class="px-3 py-2 text-app-content-secondary">
+              <code>"branches": null</code>
+            </td>
+            <td class="px-3 py-2 text-app-content-secondary">
+              Omit the <code>branches</code> key for a file with no branch data.
+            </td>
+          </tr>
+        <% end %>
+      </div>
+
+      <div class="space-y-2">
+        <%# The fixture. The id sits on a wrapper holding ONLY the copyable block — the prose below is
+            a sibling, so the spec's `#id code` finds the one block and none of the prose's <code>s. %>
+        <div data-controller="copy-text" id="<%= IntegrationGuideHelper::COVERAGE_EXAMPLE_PAYLOAD_ELEMENT_ID %>">
+          <p class="section-label text-app-content-secondary">A complete, accepted coverage body</p>
+          <%= render UI::CopyableCodeComponent.new(multiline: true) do %><%= integration_guide_coverage_example_payload %><% end %>
+        </div>
+        <p class="text-xs text-app-muted">
+          One file with lines and branches, one with lines only. It names the same run as the ingest
+          body above (same <code>commit_sha</code> and <code>ci_run_id</code>), so post that one
+          first. SpecGuard's own test suite posts this exact document to the live endpoint, so it is
+          the contract rather than an illustration of it.
+        </p>
+      </div>
+
+      <div class="space-y-2" data-controller="copy-text">
+        <p class="section-label text-app-content-secondary">Posting it</p>
+        <%= render UI::CopyableCodeComponent.new(multiline: true) do %><%= integration_guide_coverage_curl_snippet(endpoint) %><% end %>
+      </div>
+
+      <div class="space-y-2" id="coverage-response-codes">
+        <p class="section-label text-app-content-secondary">What comes back</p>
+        <%= render UI::TableComponent.new(columns: ["Status", "Body", "Meaning"]) do %>
+          <tr>
+            <td class="px-3 py-2 font-mono text-xs text-app-content">202</td>
+            <td class="px-3 py-2 font-mono text-xs text-app-content-secondary break-all">{"test_run_id":…,"coverage_report_id":…,"files":2,"lines_relevant":7,"lines_covered":6,"branches_total":2,"branches_covered":1}</td>
+            <td class="px-3 py-2 text-app-content-secondary">
+              Stored. The five counts are read back off what was stored, summed over the report's
+              files. <code>branches_total</code> and <code>branches_covered</code> are
+              <code>null</code> when no file carried branch data — "no branches reported" is not
+              zero branches covered.
+            </td>
+          </tr>
+          <tr>
+            <td class="px-3 py-2 font-mono text-xs text-app-content">400</td>
+            <td class="px-3 py-2 font-mono text-xs text-app-content-secondary break-all">{"error":"bad_request","message":"…","details":["…"]}</td>
+            <td class="px-3 py-2 text-app-content-secondary">
+              Refused, and nothing was stored. <code>details</code> lists every failure found, each
+              naming its location (<code>coverage["src/a.py"].lines[3]</code>). Also the answer to
+              an agent key on the segment-less route.
+            </td>
+          </tr>
+          <tr>
+            <td class="px-3 py-2 font-mono text-xs text-app-content">401</td>
+            <td class="px-3 py-2 font-mono text-xs text-app-content-secondary break-all">{"error":"unauthorized","reason":"…","message":"…"}</td>
+            <td class="px-3 py-2 text-app-content-secondary">
+              No usable key, or a key of a kind this endpoint does not accept
+              (<code>sgu_</code>). Same <code>reason</code> values as the ingest table above.
+            </td>
+          </tr>
+          <tr>
+            <td class="px-3 py-2 font-mono text-xs text-app-content">403</td>
+            <td class="px-3 py-2 font-mono text-xs text-app-content-secondary break-all">{"error":"forbidden","reason":"missing_permission","permission":"runs.ingest","message":"…"}</td>
+            <td class="px-3 py-2 text-app-content-secondary">
+              <strong class="text-app-content">Agent-key route only.</strong> The key covers the
+              repository but does not hold <code><%= RepositoryMembership::RUNS_INGEST %></code>.
+            </td>
+          </tr>
+          <tr>
+            <td class="px-3 py-2 font-mono text-xs text-app-content">404</td>
+            <td class="px-3 py-2 font-mono text-xs text-app-content-secondary break-all">{"error":"not_found","message":"…"}</td>
+            <td class="px-3 py-2 text-app-content-secondary">
+              Either no ingested run matches the body's <code>commit_sha</code> or
+              <code>ci_run_id</code> — the message tells you to ingest the run first, then upload
+              its coverage — or, on the agent-key route, the repository is not one the key covers.
+            </td>
+          </tr>
+        <% end %>
+        <p class="text-xs text-app-muted">
+          These refusals are not listed among a repository's rejected ingests: that panel describes
+          run deliveries, and a coverage upload is not one.
+        </p>
+      </div>
+
+      <div class="space-y-2">
+        <p class="section-label text-app-content-secondary">Where it shows up</p>
+        <p class="text-sm text-app-content-secondary">
+          On the repository's page, in the <strong class="text-app-content">What is exercised</strong>
+          section of the run the report was attached to; in <code>GET /api/v1/repository</code> as
+          <code>latest_run.coverage</code>; and as <code>coverage</code> on each row of
+          <code>history[]</code>. Where a run has no report every one of them reads
+          <code>null</code> (or is absent from the page) — never zero.
+        </p>
+      </div>
+    </div>
+  <% end %>
+
   <%= render UI::PanelComponent.new(title: "Writing a reporter for another language", id: "other-languages") do %>
     <div class="space-y-4">
       <p class="text-sm text-app-content-secondary">

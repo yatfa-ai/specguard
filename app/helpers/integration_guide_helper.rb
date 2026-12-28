@@ -81,6 +81,41 @@ module IntegrationGuideHelper
     ]
   }.freeze
 
+  # The element id the coverage example is rendered under, and the handle the verification spec
+  # finds it by — the sibling of {EXAMPLE_PAYLOAD_ELEMENT_ID}, named as a constant for the same
+  # reason.
+  COVERAGE_EXAMPLE_PAYLOAD_ELEMENT_ID = "coverage-example-payload"
+
+  # One complete, minimal, *accepted* `POST /api/v1/coverage` body, in the SimpleCov JSON
+  # formatter's `coverage.json` form: a `coverage` map keyed by source path, one file carrying
+  # `lines` AND `branches` and one carrying `lines` only (the key omitted — never `null` — is how a
+  # file says it has no branch data).
+  #
+  # It names the run by the SAME `commit_sha` and `ci_run_id` as {EXAMPLE_PAYLOAD}, so the two
+  # published bodies pair up: ingest the first, then upload this one against it. That pairing is
+  # also what `spec/requests/integration_guide_spec.rb` does — it reads both bodies off the
+  # rendered page and posts them in that order — so editing either one into something the server
+  # refuses, or into a pair that no longer names the same run, fails the suite.
+  #
+  # A Python suite for the same reason {EXAMPLE_PAYLOAD} is one: nothing in the coverage contract
+  # is Ruby-specific, and the source paths are repo-relative strings.
+  COVERAGE_EXAMPLE_PAYLOAD = {
+    "commit_sha" => EXAMPLE_PAYLOAD.fetch("commit_sha"),
+    "ci_run_id" => EXAMPLE_PAYLOAD.fetch("ci_run_id"),
+    "coverage" => {
+      "src/checkout/service.py" => {
+        "lines" => [nil, 1, 1, 0, 3, nil],
+        "branches" => [
+          { "type" => "if", "start_line" => 3, "end_line" => 5, "coverage" => 1 },
+          { "type" => "else", "start_line" => 3, "end_line" => 6, "coverage" => 0 }
+        ]
+      },
+      "src/checkout/prices.py" => {
+        "lines" => [1, 1, nil, 2]
+      }
+    }
+  }.freeze
+
   # The `SPECGUARD_ENDPOINT` value for THIS installation: scheme and host, no trailing slash.
   #
   # SpecGuard is self-hostable, so this is never a constant — it is whatever host the reader is
@@ -95,6 +130,8 @@ module IntegrationGuideHelper
   def integration_guide_endpoint = root_url.sub(%r{/+\z}, "")
 
   def integration_guide_example_payload = JSON.pretty_generate(EXAMPLE_PAYLOAD)
+
+  def integration_guide_coverage_example_payload = JSON.pretty_generate(COVERAGE_EXAMPLE_PAYLOAD)
 
   # The Gemfile entry, verbatim from the client gem's own README so the two cannot disagree.
   # `require: false` because the reporters are loaded by the test frameworks, not by Bundler.
@@ -179,6 +216,15 @@ module IntegrationGuideHelper
         -H "Authorization: Bearer $SPECGUARD_API_KEY" \\
         -H "Content-Type: application/json" \\
         --data @run.json
+    SHELL
+  end
+
+  def integration_guide_coverage_curl_snippet(endpoint)
+    <<~SHELL.strip
+      curl -sS -X POST #{endpoint}/api/v1/coverage \\
+        -H "Authorization: Bearer $SPECGUARD_API_KEY" \\
+        -H "Content-Type: application/json" \\
+        --data @coverage-report.json
     SHELL
   end
 
