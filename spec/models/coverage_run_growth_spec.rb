@@ -96,6 +96,15 @@ RSpec.describe CoverageRunGrowth do
       report(latest_run, [file("a.rb", 10, 9), file("b.rb", 3, 3)])
       expect(growth.same_source_set?).to be(false)
     end
+
+    # @intent: { entity: "CoverageRunGrowth", action: "disclose the source set", behavior: "an equal file count with different lines_relevant is not the same source set while the state stays comparable", layer: "unit" }
+    it "is not the same source set when the file count is equal but lines_relevant differs" do
+      report(previous_run, [file("a.rb", 10, 5)])
+      report(latest_run, [file("a.rb", 12, 5)])
+
+      expect(growth.state).to eq(:comparable)
+      expect(growth.same_source_set?).to be(false)
+    end
   end
 
   describe "reads" do
