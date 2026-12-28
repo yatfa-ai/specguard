@@ -149,6 +149,123 @@ RSpec.describe "The public integration guide", type: :request do
     end
   end
 
+  # The coverage half of the guide, held to the same standard as the ingest half: the example is
+  # read off the RENDERED page and posted to the live endpoint, after the ingest example it pairs
+  # with (the coverage body names that run by `commit_sha` and `ci_run_id`).
+  describe "the published coverage contract" do
+    let(:repository) { create_repository }
+    let(:api_key) { repository.api_keys.create! }
+    let(:json_headers) do
+      { "Content-Type" => "application/json", "Authorization" => "Bearer #{api_key.raw_token}" }
+    end
+
+    # Read once, in the `before`, because the examples POST afterwards and `response` then holds
+    # the API's answer rather than the page.
+    let(:published_coverage_payload) { @coverage_payload }
+    let(:ingest_example) { @ingest_example }
+    let(:page_text) { @page_text }
+
+    before do
+      get integration_guide_path
+      id = IntegrationGuideHelper::COVERAGE_EXAMPLE_PAYLOAD_ELEMENT_ID
+      page = Capybara.string(response.body)
+      @coverage_payload = JSON.parse(page.find(:css, "##{id} code").text)
+      @ingest_example = published_payload
+      @page_text = page.text.gsub(/\s+/, " ")
+      @page_html = response.body
+    end
+
+    # @intent: {"entity": "POST /api/v1/coverage", "action": "accept published coverage payload", "behavior": "after posting the published ingest example, the JSON parsed out of the rendered coverage example block is answered 202 accepted with the stored counts and a report id", "layer": "request"}
+    it "publishes a coverage body the live endpoint accepts for the run the ingest example creates" do
+      post "/api/v1/ingest", params: ingest_example.to_json, headers: json_headers
+      expect(response).to have_http_status(:accepted)
+      test_run_id = response.parsed_body.fetch("test_run_id")
+
+      post "/api/v1/coverage", params: published_coverage_payload.to_json, headers: json_headers
+
+      expect(response).to have_http_status(:accepted), -> {
+        "the guide publishes a coverage body the endpoint refuses: #{response.parsed_body.inspect}"
+      }
+      expect(response.parsed_body).to include(
+        "test_run_id" => test_run_id, "files" => 2, "lines_relevant" => 7, "lines_covered" => 6,
+        "branches_total" => 2, "branches_covered" => 1
+      )
+      expect(response.parsed_body).to have_key("coverage_report_id")
+    end
+
+    # @intent: {"entity": "POST /api/v1/coverage", "action": "refuse coverage before ingest", "behavior": "posting the published coverage example with no ingested run answers 404 not_found, as the page's table says", "layer": "request"}
+    it "answers the 404 the page documents when the run was not ingested first" do
+      post "/api/v1/coverage", params: published_coverage_payload.to_json, headers: json_headers
+
+      expect(response).to have_http_status(:not_found)
+      expect(response.parsed_body).to include("error" => "not_found")
+    end
+
+    # @intent: {"entity": "GET /docs/integrate", "action": "publish coverage example shape", "behavior": "the rendered coverage example carries one file with lines and branches and one with lines only, naming the same run as the ingest example", "layer": "request"}
+    it "shows one file with branches and one without, naming the ingest example's run" do
+      files = published_coverage_payload.fetch("coverage").values
+
+      expect(files.map { |file| file.key?("branches") }).to contain_exactly(true, false)
+      expect(published_coverage_payload.slice("commit_sha", "ci_run_id"))
+        .to eq(ingest_example.slice("commit_sha", "ci_run_id"))
+    end
+
+    # @intent: {"entity": "GET /docs/integrate", "action": "state coverage file cap", "behavior": "the page text states the file cap read from CoverageIngest::Payload::MAX_FILES", "layer": "request"}
+    it "states the file cap read from the validator's own constant" do
+      expect(page_text).to include("at most #{CoverageIngest::Payload::MAX_FILES} files")
+    end
+
+    # @intent: {"entity": "GET /docs/integrate", "action": "name coverage routes", "behavior": "the page names both coverage routes, the repository-naming one with its permission", "layer": "request"}
+    it "names both coverage routes and the permission the agent route needs" do
+      expect(@page_html).to include("#{integration_guide_endpoint}/api/v1/coverage")
+      expect(@page_html).to include("/api/v1/repositories/&lt;repository id&gt;/coverage")
+      expect(page_text).to include(RepositoryMembership::RUNS_INGEST)
+    end
+
+    # The routes the page names have to be routes. Recognised, not requested: a route that was
+    # renamed out from under the page fails here rather than in a reader's CI.
+    it "names only routes that exist" do
+      expect(Rails.application.routes.recognize_path("/api/v1/coverage", method: :post))
+        .to include(controller: "api/v1/coverages", action: "create")
+      expect(Rails.application.routes.recognize_path("/api/v1/repositories/1/coverage", method: :post))
+        .to include(controller: "api/v1/coverages", action: "create")
+    end
+
+    # Each refusal the page tells a client to work around is a refusal the endpoint really makes —
+    # and the remedy sentence is the one the page gives.
+    # @intent: {"entity": "POST /api/v1/coverage", "action": "refuse documented shapes", "behavior": "the three shapes the page lists as refused (resultset-form branches, the string ignored in lines, branches null) each answer 400 against the live endpoint", "layer": "request"}
+    it "refuses each shape the page lists as refused" do
+      post "/api/v1/ingest", params: ingest_example.to_json, headers: json_headers
+      base = published_coverage_payload
+      path = base.fetch("coverage").keys.first
+
+      refused = {
+        "a .resultset.json branches object" => { "lines" => [1], "branches" => { "[1, 0]" => { "[2, 0]" => 1 } } },
+        "the string ignored in lines" => { "lines" => [1, "ignored"] },
+        "branches null" => { "lines" => [1], "branches" => nil }
+      }
+
+      refused.each do |label, file|
+        post "/api/v1/coverage", params: base.merge("coverage" => { path => file }).to_json,
+                                 headers: json_headers
+        expect(response).to have_http_status(:bad_request), "#{label} was not refused"
+      end
+    end
+
+    # @intent: {"entity": "GET /docs/integrate", "action": "state coverage is optional", "behavior": "the page says SpecGuard instruments nothing and that a coverage report is optional", "layer": "request"}
+    it "says SpecGuard instruments nothing and that a report is optional" do
+      expect(page_text).to include("produces and instruments nothing")
+      expect(page_text).to include("a report is optional")
+    end
+
+    # @intent: {"entity": "GET /docs/integrate", "action": "name coverage read surfaces", "behavior": "the page names latest_run.coverage, the history coverage key and the What is exercised section", "layer": "request"}
+    it "names where a stored report surfaces" do
+      expect(page_text).to include("latest_run.coverage")
+      expect(page_text).to include("What is exercised")
+      expect(page_text).to match(/coverage on each row of history\[\]/)
+    end
+  end
+
   describe "what the page must not stop saying" do
     before { get integration_guide_path }
 
