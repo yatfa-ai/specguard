@@ -284,6 +284,95 @@ RSpec.describe "docs/integrate drift against the client gem", type: :request do
           "the 404 row does not state that outside-the-set and nonexistent are indistinguishable"
   end
 
+  # The agent-key contract the server now enforces (SPGD-2174, SPGD-2165): an sga_ key reaching one
+  # repository needs none named; several answer a 400 listing names; the handle is owner/name or an
+  # id. These phrases described the superseded contract and each one would tell a reader the
+  # opposite of what the server does.
+  STALE_AGENT_KEY_PHRASES = {
+    "cannot say which one" => "an sga_ key reaching one repository needs no repository named",
+    "segment-less" => "the plain /ingest and /coverage routes serve a single-repository sga_ key",
+    "Letters, digits" => "SPECGUARD_REPOSITORY_ID takes owner/name as well as a numeric id"
+  }.freeze
+
+  # @intent: {"entity": "GET /docs/integrate", "action": "open with the shared Setup block", "behavior": "the first panel, Start here, opens with a Setup block naming SPECGUARD_ENDPOINT, SPECGUARD_API_KEY and SPECGUARD_REPOSITORY_ID and one answered question that points at latest_run.slowest_examples", "layer": "request"}
+  it "opens with a Setup block that names both variables and answers one example question" do
+    get integration_guide_path
+    page = Capybara.string(response.body)
+
+    first_panel = page.first(:css, "#start-here")
+    expect(first_panel).to be_present
+
+    setup = first_panel.find(:css, "#setup")
+    expect(first_panel.first(:css, "div.space-y-4 > *")[:id]).to eq("setup"),
+          "the Setup block is not the first content of Start here"
+
+    text = setup.text.squish
+    expect(text).to include("SPECGUARD_ENDPOINT", "SPECGUARD_API_KEY", "SPECGUARD_REPOSITORY_ID")
+    expect(text).to include("owner/name")
+    expect(text).to include("Which tests are slowest?")
+    expect(text).to include("/api/v1/repository")
+    expect(text).to include("latest_run.slowest_examples")
+    %w[file_path line_number duration_seconds].each do |field|
+      expect(text).to include(field)
+    end
+  end
+
+  # The example's field names are read off a real response, so renaming one in the serializer
+  # reddens this rather than leaving the page naming a key the endpoint no longer serves.
+  # @intent: {"entity": "GET /docs/integrate", "action": "name only fields the repository endpoint serves", "behavior": "the slowest_examples row keys the Setup example names are present in latest_run.slowest_examples.rows of the live GET /api/v1/repository answer", "layer": "request"}
+  it "names, in its Setup example, row fields the live repository endpoint serves" do
+    repository = create_repository
+    key = repository.api_keys.create!
+    run = create_test_run(repository: repository, commit_sha: "setupexample1", branch: "main",
+                          total_specs_count: 1, duration_seconds: 2.0)
+    run.spec_observations.create!(
+      repository: repository, example_id: "./spec/a_spec.rb[1:1]", file_path: "spec/a_spec.rb",
+      spec_file_path: "spec/a_spec.rb", line_number: 1, status: "unannotated", duration_seconds: 1.5,
+      name: "is slow", outcome: "passed"
+    )
+
+    get "/api/v1/repository", headers: { "Authorization" => "Bearer #{key.raw_token}" }
+    row = response.parsed_body.dig("latest_run", "slowest_examples", "rows")&.first
+    expect(row).to be_present, "the probe run served no slowest_examples row to check the page against"
+
+    get integration_guide_path
+    setup = Capybara.string(response.body).find(:css, "#setup-example").text.squish
+    %w[file_path line_number duration_seconds].each do |field|
+      expect(row.keys).to include(field)
+      expect(setup).to include(field)
+    end
+  end
+
+  # @intent: {"entity": "GET /docs/integrate", "action": "describe the current agent-key repository contract", "behavior": "the page no longer carries any phrase of the superseded agent-key contract and says an sga_ key reaching one repository needs no repository named, while several get a 400 listing names and owner/name is accepted", "layer": "request"}
+  it "states the current agent-key contract and none of the superseded phrases" do
+    get integration_guide_path
+    text = Capybara.string(response.body).text.squish
+
+    STALE_AGENT_KEY_PHRASES.each_key do |phrase|
+      expect(text).not_to include(phrase),
+            "/docs/integrate still says #{phrase.inspect}; the server contract is now: " \
+            "#{STALE_AGENT_KEY_PHRASES.fetch(phrase)}"
+    end
+
+    pointer = Capybara.string(response.body).find(:css, "#agent-key-pointer").text.squish
+    expect(pointer).to include("exactly one repository needs no repository named")
+    route = Capybara.string(response.body).find(:css, "#agent-key-route").text.squish
+    expect(route).to include("reaches exactly one").and include("listing their names").and include("owner%2Fname")
+    expect(Capybara.string(response.body).find(:css, "#coverage-agent-key-route").text.squish)
+      .to include("needs no repository named").and include("owner/name")
+    row = Capybara.string(response.body).find(:xpath, "//tr[td[normalize-space()='SPECGUARD_REPOSITORY_ID']]")
+    expect(row.text.squish).to include("owner/name").and include("needs no repository named")
+  end
+
+  # Negative control for the example above: the matcher has to be able to fail. Run against the
+  # superseded wording it finds each stale phrase, so an empty result on the real page is a finding
+  # about the page and not a property of the check.
+  it "would catch each superseded phrase if it came back" do
+    superseded = "it cannot say which one. The segment-less route. Letters, digits, - and _ only."
+    expect(STALE_AGENT_KEY_PHRASES.keys.select { |phrase| superseded.include?(phrase) })
+      .to match_array(STALE_AGENT_KEY_PHRASES.keys)
+  end
+
   # ⛔ The MCP bridge (npm `specguard-mcp`) is NOT bundled with this application — unlike the gem
   # above it cannot be read at test time, so this list is a hand-pinned COPY of the bridge's tool
   # names and credential families, and all it does is narrow drift to one named place: the bridge

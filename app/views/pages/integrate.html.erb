@@ -61,6 +61,25 @@
 
   <%= render UI::PanelComponent.new(title: "Start here", id: "start-here") do %>
     <div class="space-y-4">
+      <div class="space-y-2" id="setup">
+        <p class="section-label text-app-content-secondary">Setup</p>
+        <%= render UI::DefListComponent.new(rows: [
+              ["SPECGUARD_ENDPOINT", endpoint],
+              ["SPECGUARD_API_KEY", "An sgk_ repository key or an sga_ agent key. An sgu_ person key is not accepted for ingest (the MCP bridge panel lower on the page covers reads)."]
+            ]) %>
+        <p class="text-sm text-app-content-secondary" id="setup-repository">
+          When the key reaches a single repository, no repository id is needed. A key that reaches
+          several answers a <code>400</code> that lists their names;
+          <code>SPECGUARD_REPOSITORY_ID</code> (<code>owner/name</code> or a numeric id) picks one.
+        </p>
+        <p class="text-sm text-app-content-secondary" id="setup-example">
+          <strong class="text-app-content">Which tests are slowest?</strong> Ask
+          <code>GET <%= endpoint %>/api/v1/repository</code>: the answer is
+          <code>latest_run.slowest_examples</code>, whose <code>rows</code> each carry
+          <code>file_path</code>, <code>line_number</code> and <code>duration_seconds</code>.
+        </p>
+      </div>
+
       <p class="text-sm text-app-content-secondary">
         SpecGuard learns about your suite from <strong class="text-app-content">runs your CI posts to
         it</strong>. One process posts one run; a sharded suite posts once per shard and SpecGuard
@@ -75,9 +94,10 @@
           ]) %>
 
       <p class="text-sm text-app-content-secondary" id="agent-key-pointer">
-        An <code>sga_</code> agent key covers a <em>set</em> of repositories, so it cannot say which
-        one a run belongs to: it must post to the repository-scoped route instead, which names the
-        repository in the path (<a href="#agent-key-route" class="underline">details in the wire contract</a>).
+        An <code>sga_</code> agent key that reaches exactly one repository needs no repository named.
+        One that reaches several must name the one a run belongs to — in the path of the
+        repository-scoped route, or with <code>SPECGUARD_REPOSITORY_ID</code>
+        (<a href="#agent-key-route" class="underline">details in the wire contract</a>).
       </p>
 
       <%# The read endpoint is on this page ONLY as a connectivity check and as the machine-readable
@@ -229,12 +249,14 @@
             <td class="px-3 py-2 font-mono text-xs text-app-content">SPECGUARD_REPOSITORY_ID</td>
             <td class="px-3 py-2 text-xs text-app-muted">none</td>
             <td class="px-3 py-2 text-app-content-secondary">
-              Optional, and only for an <code>sga_</code> agent key: the numeric id of the repository
-              to ingest into, which the client puts in the path of the
-              <a href="#agent-key-route" class="underline">repository-scoped route</a>. Letters,
-              digits, <code>-</code> and <code>_</code> only. Leave it unset under an
-              <code>sgk_</code> key — the server ignores it there, because that key already names its
-              repository.
+              Optional, and only for an <code>sga_</code> agent key that reaches several
+              repositories: the repository to ingest into, as <code>owner/name</code> or a numeric
+              id, which the client puts in the path of the
+              <a href="#agent-key-route" class="underline">repository-scoped route</a>
+              (<code>owner/name</code> is URL-encoded, <code>owner%2Fname</code>). An
+              <code>sga_</code> key that reaches one repository needs no repository named. Leave it
+              unset under an <code>sgk_</code> key — the server ignores it there, because that key
+              already names its repository.
             </td>
           </tr>
           <tr>
@@ -697,10 +719,13 @@ specguard-lint: checked 3 @intent annotations, 1 malformed</pre>
               ["Key must hold", RepositoryMembership::RUNS_INGEST]
             ]) %>
         <p class="text-xs text-app-muted">
-          An <code>sga_</code> agent key covers a set of repositories, so the repository is named in
-          the path. The body, the headers and the <code>202</code> are exactly those described on
-          this page. The segment-less <code>/api/v1/ingest</code> above answers an agent key with a
-          <code>400</code> that names this form. Under an <code>sgk_</code> key the path segment is
+          An <code>sga_</code> agent key covers a set of repositories. When it reaches exactly one,
+          the plain <code>/api/v1/ingest</code> above needs no repository named and stores the run
+          there. When it reaches several, the plain route answers <code>400</code> listing their
+          names, and the repository is named in the path as <code>owner/name</code>
+          (URL-encoded, <code>owner%2Fname</code>) or as a numeric id — or by setting
+          <code>SPECGUARD_REPOSITORY_ID</code>. The body, the headers and the <code>202</code> are
+          exactly those described on this page. Under an <code>sgk_</code> key the path segment is
           ignored: that key already belongs to one repository, and the run is stored there whatever
           id the path carries. The agent route's own refusals (<code>403</code> and
           <code>404</code>) are in the table under
@@ -1129,8 +1154,10 @@ specguard-lint: checked 3 @intent annotations, 1 malformed</pre>
         <p class="text-xs text-app-muted">
           The same shape as <a href="#agent-key-route" class="underline">the ingest route for agent
           keys</a>, and the same permission — a coverage report is telemetry delivered into a run, so
-          no separate right exists for it. The segment-less <code>/api/v1/coverage</code> answers an
-          <code>sga_</code> key with a <code>400</code> that names this form. A <code>sgu_</code>
+          no separate right exists for it. As on the ingest route, an <code>sga_</code> key that reaches one
+          repository needs no repository named on <code>/api/v1/coverage</code>; one that reaches
+          several gets a <code>400</code> listing their names, and names the repository in this
+          form's path as <code>owner/name</code> (URL-encoded) or a numeric id. A <code>sgu_</code>
           person key is refused <code>401</code> on both routes.
         </p>
       </div>
@@ -1242,7 +1269,7 @@ specguard-lint: checked 3 @intent annotations, 1 malformed</pre>
             <td class="px-3 py-2 text-app-content-secondary">
               Refused, and nothing was stored. <code>details</code> lists every failure found, each
               naming its location (<code>coverage["src/a.py"].lines[3]</code>). Also the answer to
-              an agent key on the segment-less route.
+              an agent key that reaches several repositories and names none.
             </td>
           </tr>
           <tr>
