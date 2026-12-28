@@ -1313,6 +1313,18 @@ specguard-lint: checked 3 @intent annotations, 1 malformed</pre>
           <code>history[]</code>. Where a run has no report every one of them reads
           <code>null</code> (or is absent from the page) — never zero.
         </p>
+        <p class="text-sm text-app-content-secondary">
+          Against the previous run on the same branch, <code>coverage_run_growth</code> in
+          <code>GET /api/v1/repository</code> serves each of <code>files</code>,
+          <code>lines_relevant</code>, <code>lines_covered</code>, <code>branches_total</code> and
+          <code>branches_covered</code> as <code>baseline</code>, <code>anchor</code> and
+          <code>change</code>; <code>coverage_run_growth_window</code> beside it names the
+          <code>state</code> (<code>comparable</code>, <code>latest_unreported</code>,
+          <code>previous_unreported</code>, <code>neither_reported</code>, or a first run) and
+          <code>same_source_set</code>, whether both reports measured the same files and relevant
+          lines. The body is <code>null</code> whenever either run has no report, and the branch
+          <code>change</code> values are <code>null</code> unless both reports carried branch data.
+        </p>
       </div>
     </div>
   <% end %>

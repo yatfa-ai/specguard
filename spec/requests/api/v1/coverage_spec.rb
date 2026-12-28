@@ -503,9 +503,10 @@ RSpec.describe "POST /api/v1/coverage", type: :request do
     # answer. SPGD-2159 moved the read side in — `latest_run.coverage` now serves the stored
     # report (see `repository_coverage_spec.rb`) — but the fence this example can still hold is
     # the one it always asserted: the TOP LEVEL of the overview, which the upload must not move.
-    # The coverage read is nested inside `latest_run` and no top-level key names it, so the
-    # before/after key sets stay identical and the grep stays empty.
-    # @intent: { entity: "GET /api/v1/repository", action: "leave the top level untouched", behavior: "a coverage upload changes no top-level overview key, the coverage read living nested at latest_run.coverage", layer: "request" }
+    # The coverage read is nested inside `latest_run`; the one top-level coverage-named pair is the
+    # previous-run companion `coverage_run_growth{,_window}` (SPGD-2197), present with or without an
+    # upload, so the before/after key sets stay identical and the grep names only that pair.
+    # @intent: { entity: "GET /api/v1/repository", action: "leave the top level untouched", behavior: "a coverage upload changes no top-level overview key, the coverage read living nested at latest_run.coverage beside the run-growth pair", layer: "request" }
     it "changes no top-level overview key when a report is uploaded" do
       get "/api/v1/repository", headers: bearer(api_key.raw_token)
       before_keys = response.parsed_body.keys
@@ -514,7 +515,8 @@ RSpec.describe "POST /api/v1/coverage", type: :request do
       get "/api/v1/repository", headers: bearer(api_key.raw_token)
 
       expect(response.parsed_body.keys).to eq(before_keys)
-      expect(response.parsed_body.keys.grep(/coverage/i)).to be_empty
+      expect(response.parsed_body.keys.grep(/coverage/i))
+        .to contain_exactly("coverage_run_growth_window", "coverage_run_growth")
     end
   end
 end
