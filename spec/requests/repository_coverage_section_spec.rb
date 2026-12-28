@@ -255,7 +255,11 @@ RSpec.describe "Repository coverage section", type: :request do
       # Both pages rendered the panel — an equality is satisfied by two pages that render nothing.
       expect(directory_rows.size).to eq(CoverageDirectoryTotals::DEFAULT_LIMIT)
       expect(large_rollups.size).to eq(small_rollups.size)
-      expect(queries_against("coverage_reports") { get repository_path(large) }.size).to eq(1)
+      # TWO statements against `coverage_reports` since SPGD-2193, and they are different reads:
+      # the section's one report lookup, and the "Recent runs" panel's one grouped totals read for
+      # its whole window (`CoverageReport.totals_for`). Still a constant — the window's read is
+      # one statement whatever its rows (spec/requests/repository_recent_runs_coverage_spec.rb).
+      expect(queries_against("coverage_reports") { get repository_path(large) }.size).to eq(2)
     end
   end
 
@@ -341,7 +345,13 @@ RSpec.describe "Repository coverage section", type: :request do
 
       get repository_path(repository)
 
-      expect(queries_against("coverage_file_totals") { get repository_path(repository) }).to be_empty
+      # The "Recent runs" panel's grouped totals read (SPGD-2193, `CoverageReport.totals_for`)
+      # LEFT JOINs `coverage_file_totals` and is the one statement that names it here: it is not
+      # the section's rollup, which is the half this example pins absent.
+      reads = queries_against("coverage_file_totals") { get repository_path(repository) }
+      expect(reads.size).to eq(1)
+      expect(reads.first).to include('GROUP BY "coverage_reports"."id"')
+      expect(reads.first).to include('WHERE "coverage_reports"."test_run_id"')
     end
   end
 

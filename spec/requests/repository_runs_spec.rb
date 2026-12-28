@@ -27,7 +27,7 @@ RSpec.describe "Repository recent runs", type: :request do
   # *branch* in the same row — it passes with the duration column deleted. Verified by mutation:
   # forcing nil duration down the numeric branch leaves the row assertion green and only the
   # indexed one red. Indices follow the header order asserted below.
-  COMMIT, BRANCH, TESTS, DURATION, ANNOTATED, AGE = (0..5).to_a
+  COMMIT, BRANCH, TESTS, DURATION, ANNOTATED, LINES_COVERED, AGE = (0..6).to_a
 
   # Whitespace-collapsed, because the `Tests` cell is now two lines — the figure and the
   # composition sentence beneath it — and ERB indentation would otherwise be part of every
@@ -41,7 +41,7 @@ RSpec.describe "Repository recent runs", type: :request do
   # example — the composition sub-line's and the duration coverage's — and they pin the same panel's
   # budget against the same N+1 shape, so they must agree on what a query is.
 
-  # @intent: {"entity": "TestRun", "action": "render run columns", "behavior": "one ingested run renders the seven headers Commit through Ingested plus an unnamed actions column, with cells a1b2c3d, main, 3 reported in one piece, an unmuted 12.5s, 66.7% and an age ending in ago", "layer": "request"}
+  # @intent: {"entity": "TestRun", "action": "render run columns", "behavior": "one ingested run renders the eight headers Commit through Ingested plus an unnamed actions column, with cells a1b2c3d, main, 3 reported in one piece, an unmuted 12.5s, 66.7% and an age ending in ago", "layer": "request"}
   it "lists a run's commit, branch, suite size, duration, annotation share and age" do
     repository = create_repository(user: @user)
     repository.test_runs.create!(commit_sha: "a1b2c3d4e5f6", branch: "main", total_specs_count: 3,
@@ -53,7 +53,7 @@ RSpec.describe "Repository recent runs", type: :request do
     # The trailing empty column is the per-row Delete control's (SPGD-812): the owner of this
     # repository holds `repo.delete`, so the panel renders one extra actions column whose header
     # is deliberately unnamed — the button in its cells names itself.
-    expect(run_headers).to eq(["Commit", "Branch", "Tests", "Duration", "Annotated", "Ingested", ""])
+    expect(run_headers).to eq(["Commit", "Branch", "Tests", "Duration", "Annotated", "Lines covered", "Ingested", ""])
 
     cells = run_cells("a1b2c3d")
     expect(cells[COMMIT]).to eq("a1b2c3d the run being read")
