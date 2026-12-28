@@ -102,26 +102,13 @@ class Api::V1::CoveragesController < Api::BaseController
   private
 
   # THE AGENT CREDENTIAL'S GATE, run before the body is read — a refused agent costs no
-  # parse. Reused from `IngestsController#authorize_agent_ingest!` with one change (the
-  # route named in the refusal) and zero new permissions: the capability is `:runs_ingest`,
-  # the same one the ingest route already answers. See the class comment.
-  #
-  # The 403 this gate can raise names the missing permission and the next step
-  # (`Api::BaseController#render_not_authorized`), the same body the ingest route renders —
-  # one raise site, one wording; only an `sga_` key reaches this gate.
-  #
-  # `request.path_parameters` rather than `params`, for the sibling's reason: `params`
-  # merges the JSON body in, so on the segment-less `POST /api/v1/coverage` an agent could
-  # otherwise name its repository from the payload — a body-borne spelling of the ask the
-  # owner settled as a path segment. With nothing in the path the answer is a legible 400.
+  # parse. The fork is `Api::BaseController#authorize_agent_run_write!`, shared with
+  # `IngestsController`: the repository comes from the PATH (never the body), a path naming none
+  # binds the key's sole repository or answers a 400 listing its several, and the capability is
+  # `:runs_ingest` — the same one the ingest route answers, zero new permissions. The 403 it can
+  # raise names the missing permission and the next step (`Api::BaseController#
+  # render_not_authorized`), the same body the ingest route renders.
   def authorize_agent_coverage_upload!
-    if request.path_parameters[:repository_id].blank?
-      return render_bad_request(
-        ["An agent key must name the repository to upload coverage into: " \
-         "POST /api/v1/repositories/:repository_id/coverage."]
-      )
-    end
-
-    current_repository(:runs_ingest)
+    authorize_agent_run_write!(route: "coverage", verb: "upload coverage into")
   end
 end

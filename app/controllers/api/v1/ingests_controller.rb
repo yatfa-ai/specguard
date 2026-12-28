@@ -24,7 +24,9 @@ class Api::V1::IngestsController < Api::BaseController
   # nothing, or blow up as a 500. It is refused at the door instead. See `Api::BaseController`.
   accepts_repository_credential
 
-  # THE `sga_` AGENT CREDENTIAL ALSO INGESTS (SPGD-984) — at the route that NAMES the repository.
+  # THE `sga_` AGENT CREDENTIAL ALSO INGESTS (SPGD-984) — at the route that NAMES the repository,
+  # or (SPGD-2174) at `POST /api/v1/ingest` when the key covers exactly ONE repository, which then
+  # needs no naming; a key covering several is answered 400 listing them.
   #
   # The two credentials arrive at the same action by two different routes, and the difference is
   # the whole design:
@@ -92,6 +94,10 @@ class Api::V1::IngestsController < Api::BaseController
 
     render json: {
       test_run_id: test_run.id,
+      # WHERE THE RUN WAS RECORDED, as `owner/name`. Additive (SPGD-2174): an `sga_` key that
+      # covers one repository posts here without naming it, so the response is where it learns
+      # which repository that was. Under `sgk_` it names the key's own repository.
+      repository: current_repository.github_full_name,
       # These are the whole CI run's totals, not this shard's own slice — the row *is* the run
       # (see `Ingest::RunRecorder`), and after a re-run they are the run's *current* numbers
       # rather than a running tally, because the run's counts are derived from its shards rather
@@ -143,30 +149,13 @@ class Api::V1::IngestsController < Api::BaseController
   private
 
   # THE AGENT CREDENTIAL'S GATE, run before the body is read — a refused agent costs no parse.
-  #
-  # The path segment is read from `request.path_parameters`, NOT `params`: `params` merges the JSON
-  # body in, so on the segment-less `POST /api/v1/ingest` an agent could otherwise name its
-  # repository with a `repository_id` key in the payload — a second, body-borne spelling of the
-  # ask the owner settled as a path segment, which the boundary recorder could not see when it is
-  # the body that is unreadable. With nothing in the path the answer is a legible 400, not a 404
-  # that reads as "that repository does not exist": the request is malformed for this credential,
-  # and telemetry must never be recorded against nil.
-  #
-  # `current_repository(:runs_ingest)` is the shared fork — 404 for a repository outside the key's
-  # set (or no such repository), 403 for one inside it without `runs.ingest` — rendered by the
-  # base controller's `rescue_from`s. The 403 names the missing permission and the next step
-  # (`Api::BaseController#render_not_authorized`); no separate wording is needed here because this
-  # gate funnels through the one raise site, and the agent message is the one that applies — an
-  # `sgk_` key never reaches this gate (its authentication IS its authorization).
+  # The shared fork lives in `Api::BaseController#authorize_agent_run_write!`, which reads the
+  # repository from the PATH (never the body — SPGD-984) and, when the path names none, binds the
+  # key's sole repository or answers a 400 listing its several. The 403 it can raise names the
+  # missing permission and the next step (`Api::BaseController#render_not_authorized`); an `sgk_`
+  # key never reaches this gate (its authentication IS its authorization).
   def authorize_agent_ingest!
-    if request.path_parameters[:repository_id].blank?
-      return render_bad_request(
-        ["An agent key must name the repository to ingest into: " \
-         "POST /api/v1/repositories/:repository_id/ingest."]
-      )
-    end
-
-    current_repository(:runs_ingest)
+    authorize_agent_run_write!(route: "ingest", verb: "ingest into")
   end
 
   # Schedules the work that gives every example a durable identity, and reports whether it actually

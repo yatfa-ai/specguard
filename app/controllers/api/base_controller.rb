@@ -375,6 +375,59 @@ class Api::BaseController < ActionController::API
     end
   end
 
+  # THE `sga_` KEY'S REPOSITORY WHEN IT NEEDS NO NAMING — the one repository a key covers, or nil
+  # when it covers none or several. Read off the key's own set (`AgentApiKey#repositories`), never
+  # off the request: ordered and bounded at two rows because "exactly one" needs no more, so a key
+  # over a hundred repositories costs the same read as one over two. Callers only ask under an agent
+  # credential.
+  def sole_agent_repository
+    repositories = @current_api_key.repositories.order(:id).limit(2).to_a
+    repositories.first if repositories.one?
+  end
+
+  # HOW MANY NAMES THE "NAME THE REPOSITORY" REFUSAL LISTS before it says "and N more".
+  AGENT_REPOSITORY_LISTING_CAP = 20
+
+  # THE SHARED GATE OF THE TWO RUN-WRITE ROUTES (`POST /api/v1/ingest`, `POST /api/v1/coverage`)
+  # under an `sga_` credential, run before the body is read. `route` is the path suffix of the
+  # repository-bearing form (`"ingest"`, `"coverage"`), `verb` the sentence's object.
+  #
+  # The repository is read from `request.path_parameters`, NOT `params`: `params` merges the JSON
+  # body in, so a body-borne `repository_id` would otherwise stand in for the path segment the
+  # owner settled on (SPGD-984), which the boundary recorder cannot see when it is the body that
+  # is unreadable. With the path naming one, the standard fork answers (404 outside the key's set,
+  # 403 inside it without `runs.ingest`). With the path naming none:
+  #
+  #   * a key covering exactly ONE repository has nothing to disambiguate — it is bound here
+  #     (`@current_repository`, which `current_repository` memoizes with `||=`, so the body is
+  #     never consulted) and runs the SAME `runs_ingest` fork, so a key lacking the right still
+  #     gets the named-right 403;
+  #   * a key covering several answers a legible 400 that lists them and names both fixes. The
+  #     list is the key's own set, so it discloses nothing the key could not already read.
+  def authorize_agent_run_write!(route:, verb:)
+    if request.path_parameters[:repository_id].blank?
+      @current_repository = sole_agent_repository
+      return render_bad_request(unnamed_agent_repository_message(route, verb)) if @current_repository.nil?
+    end
+
+    current_repository(:runs_ingest)
+  end
+
+  def unnamed_agent_repository_message(route, verb)
+    scope = @current_api_key.repositories.order(:github_full_name)
+    names = scope.limit(AGENT_REPOSITORY_LISTING_CAP).pluck(:github_full_name)
+    # A key whose every repository has since been deleted covers nothing: answered as the
+    # standard out-of-set 404 rather than a 400 listing no names.
+    raise ActiveRecord::RecordNotFound, "No repository with that id is available to this key." if names.empty?
+
+    remaining = scope.count - names.size
+    listing = names.join(", ")
+    listing += " and #{remaining} more" if remaining.positive?
+
+    ["This agent key covers several repositories (#{listing}), so the request must name the one to " \
+     "#{verb}: POST /api/v1/repositories/<owner/name>/#{route}, or set SPECGUARD_REPOSITORY_ID."]
+  end
+
   # THE GUARD FOR ACTIONS THAT MUST ACT AS A PERSON. A controller that accepts the agent
   # credential accepts it for everything its own permission set covers — the mutating verbs ride
   # the same `AgentApiKeyPolicy` capability gate the reads do, since SPGD-973. What is still
