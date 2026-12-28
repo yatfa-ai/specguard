@@ -588,7 +588,11 @@ class RepositoryDashboard
                                                before: runs_before_cursor).to_a
     @older_runs_available = window_rows.size > page_size
     window_rows.pop if @older_runs_available
-    @recent_test_runs = preload_shard_counts(window_rows)
+    # Each row's stored coverage totals are primed here beside its shard count (SPGD-2193): ONE
+    # grouped `coverage_reports` read for the whole window, a no-op on an empty one. Without it the
+    # panel's "Lines covered" cell would fall back to one lookup per row. A run with no report is
+    # primed NIL, so it reads "no report" and never inherits an older run's.
+    @recent_test_runs = preload_coverage_totals(preload_shard_counts(window_rows))
     # Only on a window that is not the repository's newest-N (SPGD-1940, extended to paged windows
     # by SPGD-1984): the ids that a sha link would open — the NEWEST run per sha in the whole
     # repository, which is what `Repository#latest_test_run_for_commit` resolves. Neither kind of

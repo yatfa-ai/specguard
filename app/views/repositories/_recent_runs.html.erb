@@ -35,10 +35,14 @@
           Suite growth is
           measured in What changed, <%= compare_to_active? ? "and — by your ask — against the newest run on #{@comparison_baseline_branch}" : "and only against the previous run on the same branch" %>.
           Every commit below opens this page on its own run.
+          <%# SPGD-2193: the coverage column's reading rule, beside the Tests caveat it echoes. %>
+          Lines covered is what CI uploaded for <em>that</em> run: a run with no report reads
+          "no report" and never inherits an older run's, and — as with Tests — the rows are not
+          a series unless their shard counts match.
           <%= recent_runs_anchor_note(@run_anchor_run, @recent_test_runs) %>
         <% end %>
         <%= render UI::TableComponent.new(
-              columns: ["Commit", "Branch", { label: "Tests", end: true }, { label: "Duration", end: true }, { label: "Annotated", end: true }, "Ingested",
+              columns: ["Commit", "Branch", { label: "Tests", end: true }, { label: "Duration", end: true }, { label: "Annotated", end: true }, { label: "Lines covered", end: true }, "Ingested",
                         *(repository_policy.can?(:repo_delete) ? [{ label: "", sort: false }] : [])],
               describedby: "recent-runs-basis", sortable: true) do %>
           <% seen_commit_shas = [] %>
@@ -71,12 +75,19 @@
                    drill_down_path(@repository, commit_sha: test_run.commit_sha, anchor: "summary")
                  end %>
             <% seen_commit_shas << test_run.commit_sha %>
+            <%# SPGD-2193: this run's OWN stored coverage totals, primed for the whole window in one
+                grouped read (`RepositoryDashboard`), so no row queries. NIL is "CI uploaded no report
+                for this run" and is never an older run's figure or a zero. Operands only: the page
+                states how many lines were covered of how many were counted, and decides nothing. %>
+            <% coverage = test_run.coverage_totals %>
+            <% lines_covered_text = coverage && "#{number_with_delimiter(coverage[:lines_covered])} of #{number_with_delimiter(coverage[:lines_relevant])}" %>
             <%= drawer_row(test_run.id, kind: "Run", title: "#{test_run.commit_sha.first(7)} on #{test_run.branch.presence || 'no branch'}",
                   facts: [["Commit", test_run.commit_sha], ["Branch", test_run.branch.presence || "not reported"],
                           ["Tests", number_with_delimiter(test_run.total_specs_count.to_i)],
                           ["Delivery", test_run_delivery_note(test_run)],
                           ["Duration", test_run.duration_label + (test_run.multi_shard? && test_run.duration_reported? ? " (#{test_run.wall_clock_coverage})" : "")],
                           ["Annotated", test_run.total_specs_count.to_i.zero? ? "no tests" : "#{test_run.annotated_ratio}%"],
+                          ["Lines covered", lines_covered_text ? "#{lines_covered_text} relevant" : "no report uploaded"],
                           ["Ingested", "#{time_ago_in_words(test_run.created_at)} ago"]],
                   actions: [*(current ? [] : [["Read this run", read_this_run_href, :primary]]),
                             ["Open commit on GitHub", @repository.github_commit_url(test_run.commit_sha), :ghost]]) do %>
@@ -119,6 +130,13 @@
               </td>
               <td class="num" data-sort="<%= test_run.annotated_ratio %>">
                 <% if test_run.total_specs_count.to_i.zero? %><span class="text-app-content-secondary">no tests</span><% else %><%= test_run.annotated_ratio %>%<% end %>
+              </td>
+              <%# Sorts on the covered/relevant RATIO (comparable across suite sizes where a raw count is
+                  not; the ratio is only a sort key, never printed). A report that counted no relevant
+                  lines sorts as 0, and a run with no report as -1 so it falls below every measured
+                  run rather than interleaving with them. %>
+              <td class="num" data-sort="<%= coverage ? (coverage[:lines_relevant].to_i.zero? ? 0 : (coverage[:lines_covered].to_f / coverage[:lines_relevant]).round(6)) : -1 %>">
+                <% if coverage %><%= lines_covered_text %><% else %><span class="text-app-content-secondary">— (no report)</span><% end %>
               </td>
               <td class="num mute" data-sort="<%= test_run.created_at.to_i %>"><%= time_ago_in_words(test_run.created_at) %> ago</td>
               <% if repository_policy.can?(:repo_delete) %>

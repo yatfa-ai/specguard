@@ -2926,7 +2926,7 @@ RSpec.describe "Repository registration and API keys", type: :request do
       # spec/requests/repository_unannotated_directories_spec.rb, which also carries the panel's own
       # N+1 guard: the equality across two suite sizes that an absolute count here cannot tell from
       # an ordinary widening.
-      # @intent: {"entity": "TestRun", "action": "pin page query budget", "behavior": "the second render of the show page issues exactly 28 queries and genuinely renders four distribution rows of 5,000 tests", "layer": "request"}
+      # @intent: {"entity": "TestRun", "action": "pin page query budget", "behavior": "the second render of the show page issues exactly 29 queries and genuinely renders four distribution rows of 5,000 tests", "layer": "request"}
       it "issues exactly the queries the page issued before the shard counts were read" do
         repository = create_repository(user: @user)
         sharded_run(repository, [61.0, 58.5, 74.25, 60.0], commit_sha: "feedfacecafe0068")
@@ -3012,7 +3012,16 @@ RSpec.describe "Repository registration and API keys", type: :request do
         # report's size — spec/requests/repository_coverage_section_spec.rb pins the equality
         # across report sizes that an absolute count here cannot tell from an ordinary widening.
         # 27 -> 28.
-        expect(count_all_queries { get repository_path(repository) }).to eq(28)
+        #
+        # +1 from SPGD-2193: the "Recent runs" panel's "Lines covered" column primes every listed
+        # row's stored coverage totals with ONE grouped `coverage_reports` read
+        # (`ShardCountPreloading#preload_coverage_totals`, called by `RepositoryDashboard` beside
+        # the shard-count prime). This fixture's run has no report, so the statement is priced and
+        # comes back empty, and the row renders "no report". One statement for the whole window,
+        # not one per row — spec/requests/repository_recent_runs_coverage_spec.rb pins the equality
+        # across window sizes that an absolute count here cannot tell from an ordinary widening.
+        # 28 -> 29.
+        expect(count_all_queries { get repository_path(repository) }).to eq(29)
         # And the page really did render the thing being counted — an absolute count is satisfied
         # by a page that renders nothing at all.
         expect(distribution.all("tbody tr").size).to eq(4)
