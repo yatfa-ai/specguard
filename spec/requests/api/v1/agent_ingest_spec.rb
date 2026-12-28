@@ -122,27 +122,90 @@ RSpec.describe "POST /api/v1/repositories/:repository_id/ingest — the agent cr
     end
   end
 
+  # SPGD-2174: the segment-less route no longer refuses an agent key that has nothing to
+  # disambiguate. A key covering ONE repository is bound to it; a key covering several still gets
+  # the legible 400, now listing them. The path stays the ONLY spelling of an explicit choice.
   describe "an agent key that does not name a repository" do
-    # No `repository_id` in the path: a legible 400, never telemetry recorded against nil, and not
-    # a 404 that would read as "that repository does not exist".
-    # @intent: { entity: "AgentApiKey", action: "refuse an unnamed repository", behavior: "an sga_ key at the segment-less ingest route answers 400 naming the path-segment form and records no run and no rejection", layer: "request" }
-    it "is refused 400 at the segment-less route, with the remedy named" do
-      agent_ingest(ingest_payload, path: "/api/v1/ingest")
+    describe "and covers exactly one" do
+      # @intent: { entity: "AgentApiKey", action: "ingest without naming a sole repository", behavior: "an sga_ key covering one repository with runs.ingest POSTs to the segment-less route, gets 202, the run lands on that repository and the body names it as owner/name", layer: "request" }
+      it "records the run on that repository and names it in the body" do
+        expect { agent_ingest(ingest_payload(commit_sha: "0ddba11"), path: "/api/v1/ingest") }
+          .to change(TestRun, :count).by(1)
 
-      expect(response).to have_http_status(:bad_request)
-      expect(response.parsed_body["message"]).to include("/api/v1/repositories/:repository_id/ingest")
-      expect(TestRun.count).to eq(0)
-      expect(IngestRejection.count).to eq(0)
+        expect(response).to have_http_status(:accepted)
+        expect(response.parsed_body["repository"]).to eq(repository.github_full_name)
+        expect(TestRun.sole.repository).to eq(repository)
+      end
+
+      # @intent: { entity: "AgentApiKey", action: "withhold ingest from a sole-repository key lacking the right", behavior: "an sga_ key covering one repository without runs.ingest is refused 403 naming runs.ingest at the segment-less route and nothing is recorded", layer: "request" }
+      it "answers the named-right 403 when the key lacks runs.ingest" do
+        key = create_agent_api_key(user: person, repositories: [repository],
+                                   permissions: [RepositoryMembership::KEYS_MANAGE])
+
+        agent_ingest(ingest_payload, key: key, path: "/api/v1/ingest")
+
+        expect(response).to have_http_status(:forbidden)
+        expect(response.parsed_body.to_s).to include("runs.ingest")
+        expect(TestRun.count).to eq(0)
+        expect(IngestRejection.count).to eq(0)
+      end
+
+      # The path is the ONLY spelling: a `repository_id` carried in the BODY must not stand in for
+      # it (the boundary recorder cannot read a body, and `params` merges the two) — the sole
+      # repository is used, however the body asks to differ.
+      # @intent: { entity: "AgentApiKey", action: "ignore a body-borne repository", behavior: "a repository_id in the JSON body naming another repository is ignored and the run lands on the key's sole repository", layer: "request" }
+      it "does not accept the repository from the body" do
+        other = create_repository(user: create_user(github_uid: "9105", github_handle: "fifth"),
+                                  github_full_name: "acme/body-named")
+
+        agent_ingest(ingest_payload(repository_id: other.id), path: "/api/v1/ingest")
+
+        expect(response).to have_http_status(:accepted)
+        expect(TestRun.sole.repository).to eq(repository)
+        expect(other.test_runs.count).to eq(0)
+      end
     end
 
-    # The path is the ONLY spelling: a `repository_id` carried in the BODY must not stand in for it
-    # (the boundary recorder cannot read a body, and `params` merges the two).
-    # @intent: { entity: "AgentApiKey", action: "ignore a body-borne repository", behavior: "a repository_id in the JSON body does not stand in for the path segment", layer: "request" }
-    it "does not accept the repository from the body" do
-      agent_ingest(ingest_payload(repository_id: repository.id), path: "/api/v1/ingest")
+    describe "and covers several" do
+      let(:second) { create_repository(user: person, github_full_name: "acme/second-of-two") }
+      let(:several_key) do
+        create_agent_api_key(user: person, repositories: [repository, second],
+                             permissions: [ingest_permission])
+      end
 
-      expect(response).to have_http_status(:bad_request)
-      expect(TestRun.count).to eq(0)
+      # @intent: { entity: "AgentApiKey", action: "refuse an unnamed repository for a multi-repository key", behavior: "an sga_ key covering two repositories at the segment-less route answers 400 listing both full names and both fixes, and records no run and no rejection", layer: "request" }
+      it "is refused 400 listing the repositories and naming both fixes, recording nothing" do
+        agent_ingest(ingest_payload, key: several_key, path: "/api/v1/ingest")
+
+        expect(response).to have_http_status(:bad_request)
+        message = response.parsed_body["message"]
+        expect(message).to include(repository.github_full_name, second.github_full_name)
+        expect(message).to include("/api/v1/repositories/<owner/name>/ingest")
+        expect(message).to include("SPECGUARD_REPOSITORY_ID")
+        expect(TestRun.count).to eq(0)
+        expect(IngestRejection.count).to eq(0)
+      end
+
+      # @intent: { entity: "AgentApiKey", action: "refuse a body-borne repository for a multi-repository key", behavior: "a repository_id in the JSON body does not resolve the choice for a multi-repository key; the 400 stands", layer: "request" }
+      it "does not resolve the choice from the body" do
+        agent_ingest(ingest_payload(repository_id: second.id), key: several_key, path: "/api/v1/ingest")
+
+        expect(response).to have_http_status(:bad_request)
+        expect(TestRun.count).to eq(0)
+      end
+
+      # @intent: { entity: "AgentApiKey", action: "cap the repository listing", behavior: "a key covering more than twenty repositories lists twenty names and then says and N more", layer: "request" }
+      it "caps the listing at twenty names and says how many more" do
+        many = Array.new(22) { |n| create_repository(user: person, github_full_name: "acme/many-#{format('%02d', n)}") }
+        key = create_agent_api_key(user: person, repositories: many, permissions: [ingest_permission])
+
+        agent_ingest(ingest_payload, key: key, path: "/api/v1/ingest")
+
+        expect(response).to have_http_status(:bad_request)
+        message = response.parsed_body["message"]
+        expect(message).to include("acme/many-19").and include("and 2 more")
+        expect(message).not_to include("acme/many-20")
+      end
     end
   end
 

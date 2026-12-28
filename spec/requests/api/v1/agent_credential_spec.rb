@@ -6,7 +6,8 @@ require "rails_helper"
 # bounded by the key's own repository set (the read boundary — out of set is a 404, never a 403)
 # and its own permission set (the verb boundary — in set without the permission is a 403), while
 # the singular repository route and the person-anchored mutations (register, rename) refuse it;
-# ingest answers to it only at the repository-naming route (SPGD-984, `agent_ingest_spec.rb`).
+# ingest answers to it at the repository-naming route (SPGD-984, `agent_ingest_spec.rb`) and, for a
+# key covering exactly one repository, at the segment-less route too (SPGD-2174).
 #
 # SPGD-973 — the write verbs answer to the same two boundaries: mint/revoke `sgk_` keys under
 # `keys.manage`, member add/edit/revoke under `members.manage`, repository deletion under
@@ -694,18 +695,23 @@ RSpec.describe "API v1 — the agent credential (sga_)", type: :request do
     # THE `sgk_`-ONLY ROUTE, and what became of ingest. `POST /api/v1/ingest` USED to be the second
     # `sgk_`-only route here: an agent key got a 401 with no credential read. SPGD-984 made ingest
     # answer to the agent credential too — at `POST /api/v1/repositories/:repository_id/ingest`
-    # (`agent_ingest_spec.rb`) — so the SEGMENT-LESS route now authenticates the agent and then
-    # refuses it 400: an agent key covers a set, cannot name the run's repository by itself, and a
-    # run must never be recorded against nil. The remaining `sgk_`-only route, which still refuses
-    # the prefix before any table is read, is the singular repository read.
-    # @intent: { entity: "AgentApiKey", action: "refuse an unnamed repository at ingest", behavior: "an agent key at the segment-less ingest route answers 400 naming the path form and records no run", layer: "request" }
-    it "is refused by POST /api/v1/ingest with a 400 that names the repository-bearing route" do
+    # (`agent_ingest_spec.rb`) — and SPGD-2174 let the SEGMENT-LESS route answer it when the key
+    # covers exactly one repository. A key covering several still cannot name the run's repository
+    # by itself, and a run must never be recorded against nil, so it is refused 400. The remaining
+    # `sgk_`-only route, which still refuses the prefix before any table is read, is the singular
+    # repository read.
+    # @intent: { entity: "AgentApiKey", action: "refuse an unnamed repository at ingest", behavior: "an agent key covering several repositories at the segment-less ingest route answers 400 naming the path form and records no run", layer: "request" }
+    it "is refused by POST /api/v1/ingest, when it covers several repositories, with a 400 that names the repository-bearing route" do
+      second = create_repository(user: person, github_full_name: "acme/credential-second")
+      several = create_agent_api_key(user: person, repositories: [repository, second],
+                                     permissions: [RepositoryMembership::RUNS_INGEST])
+
       expect {
-        post "/api/v1/ingest", params: ingest_payload, as: :json, headers: bearer(agent_key.raw_token)
+        post "/api/v1/ingest", params: ingest_payload, as: :json, headers: bearer(several.raw_token)
       }.not_to change(TestRun, :count)
 
       expect(response).to have_http_status(:bad_request)
-      expect(response.parsed_body["message"]).to include("/api/v1/repositories/:repository_id/ingest")
+      expect(response.parsed_body["message"]).to include("/api/v1/repositories/<owner/name>/ingest")
     end
 
     # @intent: { entity: "AgentApiKey", action: "refuse at the singular route with no credential read", behavior: "an agent key at GET /api/v1/repository answers 401 with zero credential-table reads", layer: "request" }

@@ -942,7 +942,7 @@ specguard-lint: checked 3 @intent annotations, 1 malformed</pre>
         <%= render UI::TableComponent.new(columns: ["Status", "Body", "Meaning"]) do %>
           <tr>
             <td class="px-3 py-2 font-mono text-xs text-app-content">202</td>
-            <td class="px-3 py-2 font-mono text-xs text-app-content-secondary break-all">{"test_run_id":…,"total_specs":2,"annotated_specs":1,"annotated_ratio":0.5,"recorded_specs":2,"identified_specs":2,"embedding_status":"queued"}</td>
+            <td class="px-3 py-2 font-mono text-xs text-app-content-secondary break-all">{"test_run_id":…,"repository":"owner/name","total_specs":2,"annotated_specs":1,"annotated_ratio":0.5,"recorded_specs":2,"identified_specs":2,"embedding_status":"queued"}</td>
             <td class="px-3 py-2 text-app-content-secondary">
               Stored. <code>total_specs</code>, <code>annotated_specs</code> and
               <code>annotated_ratio</code> are the whole run's — every shard so far, not just this

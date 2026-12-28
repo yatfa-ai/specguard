@@ -68,12 +68,13 @@ RSpec.describe "POST /api/v1/ingest", type: :request do
       expect(TestRun.last.annotated_specs_count).to eq(2)
     end
 
-    # @intent: { entity: "POST /api/v1/ingest", action: "answer with the documented body", behavior: "the 202 response is exactly the published field set: run id, totals, ratio, recorded and identified counts, and embedding status", layer: "request" }
+    # @intent: { entity: "POST /api/v1/ingest", action: "answer with the documented body", behavior: "the 202 response is exactly the published field set: run id, totals, ratio, recorded and identified counts, embedding status, and the repository the run was recorded on", layer: "request" }
     it "returns the documented body" do
       ingest(body)
 
       expect(response.parsed_body).to eq(
         "test_run_id" => TestRun.last.id,
+        "repository" => repository.github_full_name,
         "total_specs" => 3,
         "annotated_specs" => 2,
         "annotated_ratio" => 0.667,

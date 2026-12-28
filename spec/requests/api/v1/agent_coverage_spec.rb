@@ -97,15 +97,44 @@ RSpec.describe "POST /api/v1/repositories/:repository_id/coverage — the agent 
       expect(response).to have_http_status(:not_found)
     end
 
-    # @intent: { entity: "AgentApiKey", action: "refuse a body-borne repository", behavior: "an agent key reaching the path-less route is refused 400 naming the segment route", layer: "request" }
-    it "answers 400 when the path carries no repository segment" do
+    # @intent: { entity: "AgentApiKey", action: "upload coverage without naming a sole repository", behavior: "an sga_ key covering one repository with runs.ingest uploads at the segment-less route and the report is stored against that repository", layer: "request" }
+    it "accepts the segment-less route when the key covers exactly one repository" do
       post "/api/v1/coverage",
-           params: coverage_report.to_json,
-           headers: { "Content-Type" => "application/json" }
-             .merge(bearer(agent_key.raw_token))
+           params: coverage_report(files: { "app/models/user.rb" => file(lines: [1]) }).to_json,
+           headers: { "Content-Type" => "application/json" }.merge(bearer(agent_key.raw_token))
+
+      expect(response).to have_http_status(:accepted)
+      expect(CoverageReport.sole.repository).to eq(repository)
+    end
+
+    # @intent: { entity: "AgentApiKey", action: "withhold coverage from a sole-repository key lacking the right", behavior: "an sga_ key covering one repository without runs.ingest is refused 403 naming runs.ingest at the segment-less coverage route", layer: "request" }
+    it "answers the named-right 403 at the segment-less route without runs.ingest" do
+      key = create_agent_api_key(user: person, repositories: [repository],
+                                 permissions: [RepositoryMembership::KEYS_MANAGE])
+
+      post "/api/v1/coverage", params: coverage_report.to_json,
+                               headers: { "Content-Type" => "application/json" }.merge(bearer(key.raw_token))
+
+      expect(response).to have_http_status(:forbidden)
+      expect(response.parsed_body.to_s).to include("runs.ingest")
+      expect(CoverageReport.count).to eq(0)
+    end
+
+    # @intent: { entity: "AgentApiKey", action: "refuse an unnamed repository for a multi-repository key", behavior: "an agent key covering two repositories at the path-less coverage route is refused 400 listing both full names and naming the segment route", layer: "request" }
+    it "answers 400 listing the repositories when a several-repository key names none" do
+      second = create_repository(user: person, github_full_name: "acme/coverage-second")
+      key = create_agent_api_key(user: person, repositories: [repository, second],
+                                 permissions: [ingest_permission])
+
+      post "/api/v1/coverage",
+           params: coverage_report.merge(repository_id: second.id).to_json,
+           headers: { "Content-Type" => "application/json" }.merge(bearer(key.raw_token))
 
       expect(response).to have_http_status(:bad_request)
-      expect(response.parsed_body["details"].join).to include("repositories/:repository_id/coverage")
+      message = response.parsed_body["details"].join
+      expect(message).to include(repository.github_full_name, second.github_full_name)
+      expect(message).to include("repositories/<owner/name>/coverage")
+      expect(CoverageReport.count).to eq(0)
     end
   end
 
