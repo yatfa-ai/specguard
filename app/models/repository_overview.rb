@@ -415,6 +415,15 @@ class RepositoryOverview
       # `serialized_layer_runtime_growth_window`.
       layer_runtime_growth_window: growth.serialized_layer_runtime_growth_window,
       layer_runtime_growth: growth.serialized_layer_runtime_growth,
+      # BESIDE `layer_runtime_growth`, the same previous-run-on-branch pair for the run's STORED
+      # COVERAGE totals: per operand (`files`, `lines_relevant`, `lines_covered`, `branches_total`,
+      # `branches_covered`) the baseline, the anchor and their difference. `history[].coverage`
+      # serves the operands per run and no delta; this is the delta, with `same_source_set` in the
+      # window block saying whether the two reports measured the same files and relevant lines.
+      # `null` body in EVERY non-comparable state (a run with no report, a first run on the branch,
+      # a missed `?compare_to=`), never zeros. See `serialized_coverage_run_growth_window`.
+      coverage_run_growth_window: growth.serialized_coverage_run_growth_window,
+      coverage_run_growth: growth.serialized_coverage_run_growth,
       # BESIDE `directory_run_growth` AND NOT DERIVABLE FROM IT — the same two runs and the same area
       # grain, measuring a different quantity. That pair answers "which areas changed SIZE" and this
       # one answers "which areas changed TIME", and `SpecDirectoryRuntimeGrowth`'s class comment

@@ -430,6 +430,27 @@ class RepositoryGrowthSerializer
     layer_count_body(layer_run_growth)
   end
 
+  # The contract block for `coverage_run_growth`, the exact shape of `layer_run_growth_window` so a
+  # client reads every run-pair block one way (`basis`, `branch`, `state`, `comparable`, the two shas
+  # and, under `?compare_to=`, the ask's two keys), plus `same_source_set`: whether the two reports
+  # measured the same `files` and `lines_relevant`. It is `null` — not false — in every non-comparable
+  # state. `comparable` is exactly `coverage_run_growth != null`.
+  def serialized_coverage_run_growth_window
+    layer_run_pair_window(coverage_run_growth, same_source_set: coverage_run_growth&.same_source_set?)
+  end
+
+  # How the run's stored coverage totals moved against the previous run on the branch — `null` in
+  # EVERY non-comparable state (a run without a report, a first run, a missed `?compare_to=`), never
+  # a block of zeros. Per operand `{baseline, anchor, change}`, `change` being anchor minus baseline;
+  # the branch pair's `change` is `null` unless both sides measured branches. Operands and difference
+  # only — no percentage and no verdict.
+  def serialized_coverage_run_growth
+    growth = coverage_run_growth
+    return nil unless growth&.comparable?
+
+    growth.rows.transform_values { |row| { baseline: row.baseline, anchor: row.anchor, change: row.change } }
+  end
+
   # The contract block for `layer_runtime_growth`, the exact shape of `layer_run_growth_window` so a
   # client reads both with one routine. `state` is `LayerRuntimeGrowth#state` (ten states) plus the
   # three serializer-level ones, `no_latest_run`, `no_previous_run` and `baseline_unavailable`
@@ -1323,7 +1344,10 @@ class RepositoryGrowthSerializer
   # The `basis: "previous_run_on_branch"` contract block of the two run-pair layer objects.
   # Under a participating `?compare_to=` ask, `basis` flips to `named_branch_baseline` and the
   # ask's two keys are appended last (see `run_pair_basis` / `named_baseline_keys`).
-  def layer_run_pair_window(growth)
+  #
+  # `extra` keys (the coverage pair's `same_source_set`) ride after the shared six and BEFORE the ask's
+  # two, so the named-baseline keys stay the last two keys of every run-pair block.
+  def layer_run_pair_window(growth, **extra)
     window = {
       basis: run_pair_basis,
       branch: latest_test_run&.branch,
@@ -1331,7 +1355,7 @@ class RepositoryGrowthSerializer
       comparable: growth&.comparable? || false,
       anchor_commit_sha: latest_test_run&.commit_sha,
       baseline_commit_sha: previous_test_run&.commit_sha
-    }
+    }.merge(extra)
 
     window.merge!(named_baseline_keys) if comparison_baseline_request
     window
@@ -1450,6 +1474,15 @@ class RepositoryGrowthSerializer
 
     @layer_run_growth =
       latest_test_run && previous_test_run && LayerRunGrowth.for(latest_test_run, previous_test_run)
+  end
+
+  # The run-over-run stored-coverage presenter, guarded and memoized exactly as {#layer_run_growth}
+  # is (`defined?` across the nil). Neither run's report is read unless BOTH runs exist.
+  def coverage_run_growth
+    return @coverage_run_growth if defined?(@coverage_run_growth)
+
+    @coverage_run_growth =
+      latest_test_run && previous_test_run && CoverageRunGrowth.for(latest_test_run, previous_test_run)
   end
 
   # The run-over-run declared-layer TIME presenter, guarded and memoized exactly as
