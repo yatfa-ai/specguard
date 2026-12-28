@@ -1,0 +1,59 @@
+<%# == WHICH SOURCE FILES OF THIS RUN'S REPORT HOLD THE MOST UNCOVERED LINES
+        The per-file table of the "What is exercised" section, the grain under "Coverage by area":
+        the report's counted SOURCE files, ranked as the API's `latest_run.coverage.files` ranks
+        them — most uncovered lines first, path ascending — read off the same
+        `RunCoverage#file_totals` (a `CoverageFileTotals`), so the table cannot disagree with the
+        JSON about a file.
+
+        Operands only, like the area table: each row carries lines covered OF the lines relevant
+        and branches covered OF the branches reported, never a percentage, a rate or a verdict. A
+        dash in the Branches column means the file sent no branch data — not reported, never zero;
+        a file that measured branches and found none shows a real 0.
+
+        `file_count` states the truncation in the note below, so a capped list never wears the
+        shape of a complete one. A report with no files renders NOTHING here: the area panel above
+        already states that measured zero, and a second claim of it would be a duplicate. %>
+<% if @coverage %>
+  <% files = @coverage.file_totals %>
+  <% if files.rows.any? %>
+    <%= render UI::PanelComponent.new(title: "Least-covered files", id: "coverage-files") do %>
+      <%= render UI::NoteComponent.new(summary: "How to read this", id: "coverage-files-basis") do %>
+        <% if files.truncated? %>
+          The <%= number_with_delimiter(files.rows.size) %> files holding the most uncovered
+          lines, of <%= number_with_delimiter(files.file_count) %> —
+        <% else %>
+          All <%= number_with_delimiter(files.file_count) %>
+          <%= "file".pluralize(files.file_count) %> —
+        <% end %>
+        most uncovered lines first, then path. These are the report's counted SOURCE files — where
+        the measured code lives — and not the spec files the other panels on this page list; the
+        two populations never match and nothing here joins them. Every cell is an operand beside
+        its denominator, never a percentage or a verdict. The Branches column shows a dash where
+        the file sent no branch data — not reported, which is a different fact from zero branches
+        covered; a file that measured branches and found none shows a real 0.
+      <% end %>
+      <%= render UI::TableComponent.new(
+            columns: ["Source file", { label: "Lines covered", end: true },
+                      { label: "Branches covered", end: true }],
+            describedby: "coverage-files-basis", sortable: true) do %>
+        <% files.rows.each do |row| %>
+          <tr>
+            <td><span class="font-mono text-xs [overflow-wrap:anywhere]"><%= row.path %></span></td>
+            <td class="num" data-sort="<%= row.lines_covered %>">
+              <%= number_with_delimiter(row.lines_covered) %> of
+              <%= number_with_delimiter(row.lines_relevant) %> relevant
+            </td>
+            <td class="num" data-sort="<%= row.branches_covered if row.branches_total %>">
+              <% if row.branches_total %>
+                <%= number_with_delimiter(row.branches_covered) %> of
+                <%= number_with_delimiter(row.branches_total) %> reported
+              <% else %>
+                <span class="text-app-content-secondary">—</span>
+              <% end %>
+            </td>
+          </tr>
+        <% end %>
+      <% end %>
+    <% end %>
+  <% end %>
+<% end %>

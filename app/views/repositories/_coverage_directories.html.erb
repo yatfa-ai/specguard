@@ -13,7 +13,8 @@
 
         `directory_count` states the truncation in the note below, because a capped list whose
         length happens to equal a limit the reader cannot see must not wear the shape of a
-        complete one. No drill-in hangs off a row yet: per-file detail is a later slice. %>
+        complete one. No drill-in hangs off a row: the per-file grain is its own panel below
+        (`_coverage_files`), ranked over the whole report and not narrowed by an area. %>
 <% if @coverage %>
       <% directories = @coverage.directory_totals %>
       <%= render UI::PanelComponent.new(title: "Coverage by area", id: "coverage-directories") do %>

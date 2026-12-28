@@ -884,9 +884,11 @@ class RepositoryDashboard
     # `coverage_reports` query. The page serves the DEFAULT limit (ten areas), not the `?limit=`
     # ask: `@limit_request` above documents itself as the duration rollups' ask, and this panel
     # keeps the fixed-limit shape `UnannotatedDirectories` keeps between the page and the API.
-    # TWO queries when there is a run with a report — the report by its unique `test_run_id`
-    # index and the rollup's one grouped statement — and one (the indexed miss) when there is a
-    # run without one; neither grows with the report's size.
+    # THREE queries when there is a run with a report — the report by its unique `test_run_id`
+    # index, the area rollup's one grouped statement and the least-covered-files ranking's one
+    # capped statement (`RunCoverage#file_totals`, read lazily by the files panel and so issued
+    # only when a report exists) — and one (the indexed miss) when there is a run without one;
+    # none grows with the report's size.
     @coverage = RunCoverage.for(@latest_test_run) if @latest_test_run
     # ONE of those descriptions, opened: not that eight examples of this run say the same sentence
     # and cost ninety seconds between them, but WHICH eight — what each cost, where each sits, how

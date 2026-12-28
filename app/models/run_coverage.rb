@@ -45,8 +45,10 @@ class RunCoverage
   end
 
   # The report's least-covered SOURCE files — a `CoverageFileTotals`, cut at the same `limit`
-  # the area rollup was. Read on first ask and not at construction: the repository page renders
-  # only the area table, and building this eagerly would charge it a statement it never uses.
+  # the area rollup was. Read on first ask and not at construction: a run with no report never
+  # builds one, and building it eagerly would charge every `RunCoverage` consumer a statement it
+  # may never use. The repository page's "Least-covered files" panel and the API's
+  # `coverage.files` both read it here, so the two cannot rank differently.
   def file_totals
     @file_totals ||= CoverageFileTotals.for(report, limit: @limit)
   end
