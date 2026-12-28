@@ -34,6 +34,15 @@ RSpec.describe "Repository coverage section", type: :request do
 
   def directories_panel = Capybara.string(response.body).find("#coverage-directories")
 
+  def files_panel = Capybara.string(response.body).find("#coverage-files")
+
+  def file_rows
+    files_panel.all("tbody tr").map do |row|
+      path, lines, branches = row.all("td").map { squished_text(it) }
+      { path: path, lines: lines, branches: branches }
+    end
+  end
+
   def directory_rows
     directories_panel.all("tbody tr").map do |row|
       path, files, lines, branches = row.all("td").map { squished_text(it) }
@@ -139,6 +148,7 @@ RSpec.describe "Repository coverage section", type: :request do
       get repository_path(reported_run)
 
       expect(Capybara.string(response.body).find("#coverage")).to have_no_text("%")
+      expect(files_panel).to have_no_text("%")
     end
 
     # @intent: { entity: "GET /repositories/:id", action: "state truncation", behavior: "past the cap the note says the listed count of the touched count, using directory_count rather than the list length", layer: "request" }
@@ -156,6 +166,70 @@ RSpec.describe "Repository coverage section", type: :request do
       expect(directories_panel)
         .to have_text("The 10 areas holding the most uncovered lines, of the 12 this report touched",
                       normalize_ws: true)
+    end
+
+    # @intent: { entity: "GET /repositories/:id", action: "rank least-covered files", behavior: "the Least-covered files panel lists the report's source files most uncovered lines first then path, each with lines covered of relevant and the branch pair, a dash where branches were not reported", layer: "request" }
+    it "lists the least-covered files, operands beside denominators" do
+      get repository_path(reported_run)
+
+      expect(file_rows).to eq([
+                                { path: "app/models/user.rb", lines: "1 of 5 relevant", branches: "—" },
+                                { path: "app/models/invoice.rb", lines: "1 of 2 relevant",
+                                  branches: "3 of 4 reported" },
+                                { path: "app/services/billing.rb", lines: "3 of 3 relevant", branches: "—" }
+                              ])
+      expect(files_panel).to have_text("All 3 files", normalize_ws: true)
+    end
+
+    # Page-vs-JSON agreement for the per-file grain, read in one example so a second ranking on
+    # either side turns it red.
+    # @intent: { entity: "GET /repositories/:id", action: "agree with the API on files", behavior: "the page's file rows equal latest_run.coverage.files.rows from GET /api/v1/repository for the same run, in the same order", layer: "request" }
+    it "renders the same file rows the API serves for the run" do
+      repository = reported_run
+      served = get_repository(key: repository.api_keys.create!).dig("latest_run", "coverage", "files")
+
+      get repository_path(repository)
+
+      expect(served["rows"].size).to eq(3)
+      expect(file_rows).to eq(served["rows"].map do |row|
+        { path: row["path"],
+          lines: "#{row['lines_covered']} of #{row['lines_relevant']} relevant",
+          branches: row["branches_total"].nil? ? "—" : "#{row['branches_covered']} of #{row['branches_total']} reported" }
+      end)
+    end
+
+    # @intent: { entity: "GET /repositories/:id", action: "state file truncation", behavior: "past the cap the files note says the 10 files holding the most uncovered lines of the 12 the report holds, using file_count rather than the list length", layer: "request" }
+    it "states the file truncation as N of M files" do
+      repository = create_repository(user: @user)
+      run = create_test_run(repository: repository)
+      report_for(run, (1..12).map { |i| file("spec/f#{format('%02d', i)}.rb", lines_relevant: i, lines_covered: 0) })
+
+      get repository_path(repository)
+
+      expect(file_rows.size).to eq(CoverageFileTotals::DEFAULT_LIMIT)
+      expect(file_rows.first[:path]).to eq("spec/f12.rb")
+      expect(files_panel)
+        .to have_text("The 10 files holding the most uncovered lines, of 12", normalize_ws: true)
+      expect(files_panel).to have_no_text("All 12")
+    end
+
+    # @intent: { entity: "GET /repositories/:id", action: "cost the file ranking flatly", behavior: "a 60-file report and a 4-file report each issue exactly one file-ranking statement against coverage_file_totals, the larger page rendering its capped ten rows", layer: "request" }
+    it "issues exactly one file-ranking statement at 60 files as at 4" do
+      ranking = ->(sql) { sql.match?(/ORDER BY \(lines_relevant - lines_covered\) DESC, "coverage_file_totals"."source_path"/) && !sql.include?("GROUP BY") }
+      small = create_repository(user: @user, github_full_name: "acme/four-files")
+      report_for(create_test_run(repository: small),
+                 (1..4).map { |n| file("spec/f#{n}.rb", lines_relevant: 2, lines_covered: 1) })
+      large = create_repository(user: @user, github_full_name: "acme/sixty-files")
+      report_for(create_test_run(repository: large),
+                 (1..60).map { |n| file("spec/f#{format('%02d', n)}.rb", lines_relevant: 2, lines_covered: 1) })
+
+      get repository_path(small)
+      small_reads = queries_against("coverage_file_totals") { get repository_path(small) }.select(&ranking)
+      large_reads = queries_against("coverage_file_totals") { get repository_path(large) }.select(&ranking)
+
+      expect(file_rows.size).to eq(CoverageFileTotals::DEFAULT_LIMIT)
+      expect(small_reads.size).to eq(1)
+      expect(large_reads.size).to eq(1)
     end
 
     # THE COST PIN. The panel renders one row per area and the page renders a capped ten, so an
@@ -202,6 +276,7 @@ RSpec.describe "Repository coverage section", type: :request do
 
       expect(totals_panel).to have_text("— (not reported)", normalize_ws: true)
       expect(directory_rows.map { |row| row[:branches] }).to all(eq("—"))
+      expect(file_rows.map { |row| row[:branches] }).to all(eq("—"))
       # And no zeroed branch figure anywhere in the section — the fixture's line cells carry no
       # "0 of" either, so this pins the column, not just the rows above.
       expect(Capybara.string(response.body).find("#coverage")).to have_no_text("0 of")
@@ -221,6 +296,7 @@ RSpec.describe "Repository coverage section", type: :request do
 
       expect(totals_panel).to have_text("0 of 0 reported", normalize_ws: true)
       expect(directory_rows.sole[:branches]).to eq("0 of 0 reported")
+      expect(file_rows.sole[:branches]).to eq("0 of 0 reported")
     end
   end
 
@@ -235,6 +311,7 @@ RSpec.describe "Repository coverage section", type: :request do
       expect(response).to have_http_status(:ok)
       expect(section?).to be(false)
       expect(index_linked?).to be(false)
+      expect(response.body).not_to include('id="coverage-files"')
     end
 
     # The newest-run rule the API's coverage block states and the page inherits whole: CI's
@@ -306,6 +383,9 @@ RSpec.describe "Repository coverage section", type: :request do
       expect(directories_panel).to have_text("No files in this report", normalize_ws: true)
       expect(directories_panel).to have_text("measured zero", normalize_ws: true)
       expect(directories_panel).to have_no_css("tbody tr")
+      # The measured zero is stated ONCE, by the area panel — the file panel adds no second claim.
+      expect(response.body).not_to include('id="coverage-files"')
+      expect(page_text.scan("measured zero").size).to eq(1)
     end
   end
 end
