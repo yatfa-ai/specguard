@@ -1,6 +1,7 @@
 {
   "name": "specguard",
   "private": true,
+  "license": "MIT",
   "description": "The CSS build. Tailwind and DaisyUI both come from npm and are pinned by package-lock.json; app/assets/builds/ is generated and never committed. cssbundling-rails runs build:css from assets:precompile, so the image build produces its own stylesheet.",
   "devDependencies": {
     "@tailwindcss/cli": "^4.3.3",
