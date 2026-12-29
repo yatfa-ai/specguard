@@ -76,5 +76,15 @@ class CoverageRunGrowth
   Row = Struct.new(:operand, :baseline, :anchor, :measured, keyword_init: true) do
     # Signed, anchor − baseline. `nil` for the branch pair unless both sides measured branches.
     def change = measured ? anchor - baseline : nil
+
+    # `change` as the page words it: `±0` for a measured zero ("compared, and it did not move" — `+0`
+    # would claim a direction), a true minus (U+2212) and a plus otherwise, the spelling
+    # {LayerRunGrowth::Row#change_label} uses. `nil` — never "±0" — when the movement is unmeasured.
+    def change_label
+      return nil if change.nil?
+      return "±0" if change.zero?
+
+      "#{change.negative? ? "−" : "+"}#{ActiveSupport::NumberHelper.number_to_delimited(change.abs)}"
+    end
   end
 end

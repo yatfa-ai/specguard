@@ -304,6 +304,164 @@ RSpec.describe "Repository coverage section", type: :request do
     end
   end
 
+  describe "the Since previous run line" do
+    # Methods, not constants: a constant declared in a describe block lands on Object and collides
+    # with the same-named ones other request specs declare.
+    def prev_sha = "prevcov0000001"
+
+    def late_sha = "latecov0000001"
+
+    def growth_line = Capybara.string(response.body).find("#coverage-run-growth")
+
+    def growth_line? = Capybara.string(response.body).has_css?("#coverage-run-growth")
+
+    def pair(previous_files, latest_files, repository: create_repository(user: @user), previous_branch: "main")
+      previous = create_test_run(repository: repository, commit_sha: prev_sha, branch: previous_branch,
+                                 created_at: 2.hours.ago)
+      latest = create_test_run(repository: repository, commit_sha: late_sha, branch: "main", created_at: 1.hour.ago)
+      report_for(previous, previous_files) if previous_files
+      report_for(latest, latest_files) if latest_files
+      repository
+    end
+
+    # @intent: { entity: "GET /repositories/:id", action: "state coverage movement", behavior: "two same-branch runs with reports show the lines covered and lines relevant movement as signed differences of the stored totals, naming the previous run's linked sha and branch", layer: "request" }
+    it "states signed lines-covered and lines-relevant movement against the previous run" do
+      repository = pair([file("a.rb", lines_relevant: 10, lines_covered: 5)],
+                        [file("a.rb", lines_relevant: 22, lines_covered: 17)])
+
+      get repository_path(repository)
+
+      expect(growth_line).to have_text("Since #{prev_sha.first(7)} on main", normalize_ws: true)
+      expect(growth_line).to have_text("Lines covered +12 (of relevant +12)", normalize_ws: true)
+      expect(growth_line.all("a").map { |a| a.text.squish }).to eq([prev_sha.first(7)])
+      expect(growth_line).to have_no_text("asked for")
+      expect(growth_line).to have_no_text("%")
+      expect(growth_line).to have_no_css(".delta-good, .delta-bad")
+      expect(growth_line).to have_css(".delta-info", text: "+12")
+    end
+
+    # @intent: { entity: "GET /repositories/:id", action: "state an unmoved coverage", behavior: "a measured zero movement reads ±0 with the flat tone, never +0 and never absent", layer: "request" }
+    it "reads a measured zero as ±0" do
+      files = [file("a.rb", lines_relevant: 10, lines_covered: 5)]
+      repository = pair(files, files)
+
+      get repository_path(repository)
+
+      expect(growth_line).to have_text("Lines covered ±0 (of relevant ±0)", normalize_ws: true)
+      expect(growth_line).to have_css(".delta-flat", text: "±0")
+      expect(growth_line).to have_no_text("+0")
+    end
+
+    # @intent: { entity: "GET /repositories/:id", action: "word an unreported branch movement", behavior: "branch data on one side only words the branch movement as not reported on one side while the line movement still shows and no branch figure is zeroed", layer: "request" }
+    it "words the branch movement as not reported when only one side measured branches" do
+      repository = pair([file("a.rb", lines_relevant: 10, lines_covered: 5)],
+                        [file("a.rb", lines_relevant: 10, lines_covered: 8, branches_total: 4, branches_covered: 3)])
+
+      get repository_path(repository)
+
+      expect(growth_line).to have_text("Lines covered +3 (of relevant ±0)", normalize_ws: true)
+      expect(growth_line).to have_text("branches: not reported on one side", normalize_ws: true)
+      expect(growth_line).to have_no_text("branches covered")
+    end
+
+    # @intent: { entity: "GET /repositories/:id", action: "state branch movement", behavior: "branch data on both sides shows branches covered and total as signed movements", layer: "request" }
+    it "states the branch movement when both reports measured branches" do
+      repository = pair([file("a.rb", lines_relevant: 10, lines_covered: 5, branches_total: 4, branches_covered: 1)],
+                        [file("a.rb", lines_relevant: 10, lines_covered: 5, branches_total: 6, branches_covered: 5)])
+
+      get repository_path(repository)
+
+      expect(growth_line).to have_text("branches covered +4 (of total +2)", normalize_ws: true)
+      expect(growth_line).to have_no_text("not reported")
+    end
+
+    # @intent: { entity: "GET /repositories/:id", action: "disclose a different source set", behavior: "two reports over different file sets add a clause that they measured different source sets, and the same file set adds none", layer: "request" }
+    it "says so when the two reports measured different source sets" do
+      repository = pair([file("a.rb", lines_relevant: 10, lines_covered: 5)],
+                        [file("a.rb", lines_relevant: 10, lines_covered: 5), file("b.rb", lines_relevant: 4, lines_covered: 4)])
+
+      get repository_path(repository)
+
+      expect(growth_line).to have_text("measured different source sets", normalize_ws: true)
+
+      same = pair([file("a.rb", lines_relevant: 10, lines_covered: 5)],
+                  [file("a.rb", lines_relevant: 10, lines_covered: 6)],
+                  repository: create_repository(user: @user, github_full_name: "acme/same-sources"))
+      get repository_path(same)
+
+      expect(growth_line).to have_no_text("different source sets")
+    end
+
+    # @intent: { entity: "GET /repositories/:id", action: "state a previous run without a report", behavior: "a previous run with no report renders the no-coverage-report sentence and no signed figure", layer: "request" }
+    it "states a previous run with no report as an absence, with no figures" do
+      repository = pair(nil, [file("a.rb", lines_relevant: 10, lines_covered: 5)])
+
+      get repository_path(repository)
+
+      expect(growth_line).to have_text("The previous run on main has no coverage report, so there is no movement to read.",
+                                       normalize_ws: true)
+      expect(growth_line).to have_no_css(".delta")
+      expect(growth_line).to have_no_text("Lines covered")
+    end
+
+    # @intent: { entity: "GET /repositories/:id", action: "omit the line on a first run", behavior: "the first run on a branch with a report renders the coverage panel and no since-previous line", layer: "request" }
+    it "renders no line for the first run on the branch" do
+      repository = create_repository(user: @user)
+      report_for(create_test_run(repository: repository, branch: "main"),
+                 [file("a.rb", lines_relevant: 2, lines_covered: 1)])
+
+      get repository_path(repository)
+
+      expect(section?).to be(true)
+      expect(growth_line?).to be(false)
+    end
+
+    # @intent: { entity: "GET /repositories/:id", action: "omit coverage when the latest run has no report", behavior: "a latest run without a report renders no coverage section and no since-previous line even when the previous run has a report", layer: "request" }
+    it "renders no coverage section when only the previous run has a report" do
+      repository = pair([file("a.rb", lines_relevant: 10, lines_covered: 5)], nil)
+
+      get repository_path(repository)
+
+      expect(section?).to be(false)
+      expect(growth_line?).to be(false)
+    end
+
+    # @intent: { entity: "GET /repositories/:id", action: "name an asked-for baseline", behavior: "under ?compare_to=main a first run on a feature branch names main's run and says asked for", layer: "request" }
+    it "names the asked-for branch under ?compare_to=" do
+      repository = create_repository(user: @user)
+      main = create_test_run(repository: repository, commit_sha: prev_sha, branch: "main", created_at: 2.hours.ago)
+      report_for(main, [file("a.rb", lines_relevant: 10, lines_covered: 5)])
+      feature = create_test_run(repository: repository, commit_sha: late_sha, branch: "feature", created_at: 1.hour.ago)
+      report_for(feature, [file("a.rb", lines_relevant: 10, lines_covered: 9)])
+
+      get repository_path(repository)
+      expect(growth_line?).to be(false)
+
+      get repository_path(repository, params: { compare_to: "main" })
+
+      expect(growth_line).to have_text("Since #{prev_sha.first(7)} on main (asked for)", normalize_ws: true)
+      expect(growth_line).to have_text("Lines covered +4 (of relevant ±0)", normalize_ws: true)
+    end
+
+    # @intent: { entity: "GET /repositories/:id", action: "agree with the API on coverage movement", behavior: "the sentence's lines covered and lines relevant movements equal coverage_run_growth.rows from GET /api/v1/repository for the same pair", layer: "request" }
+    it "renders the same operands the API serves as coverage_run_growth" do
+      repository = pair([file("a.rb", lines_relevant: 1500, lines_covered: 900, branches_total: 10, branches_covered: 2)],
+                        [file("a.rb", lines_relevant: 1500, lines_covered: 400, branches_total: 30, branches_covered: 20)])
+      served = get_repository(key: repository.api_keys.create!)["coverage_run_growth"]
+
+      get repository_path(repository)
+
+      change = ->(operand) { served.dig(operand, "change") }
+      label = ->(n) { (n.zero? ? "±0" : "#{n.negative? ? '−' : '+'}#{ActiveSupport::NumberHelper.number_to_delimited(n.abs)}") }
+      expect(change.call("lines_covered")).to eq(-500)
+      expect(growth_line).to have_text(
+        "Lines covered #{label.call(change.call('lines_covered'))} (of relevant #{label.call(change.call('lines_relevant'))})" \
+        "; branches covered #{label.call(change.call('branches_covered'))} (of total #{label.call(change.call('branches_total'))})",
+        normalize_ws: true
+      )
+    end
+  end
+
   describe "a run with no report" do
     # @intent: { entity: "GET /repositories/:id", action: "omit section without report", behavior: "a run whose client sent no coverage report renders neither the coverage section nor its index entry", layer: "request" }
     it "renders neither section nor index entry" do
