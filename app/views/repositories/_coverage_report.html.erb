@@ -32,6 +32,9 @@
           named by its id the claim and the run's own commit can legitimately differ, and this
           panel reports the claim rather than substituting the run's. <code>Received</code> dates
           the newest delivery: a redelivered report replaces this row and moves that stamp.
+          The "Since" line is the difference of the two stored reports' operands; when the two
+          reports measured different source sets that is said, and an absence — a previous run
+          with no report, branch data on only one side — is stated as an absence, never as 0.
         <% end %>
         <%= render UI::DefListComponent.new(rows: [
           ["Files", number_with_delimiter(totals[:files])],
@@ -44,5 +47,6 @@
           ["Received", "#{time_ago_in_words(report.received_at)} ago"],
           ["Claimed commit", report.commit_sha]
         ]) %>
+        <%= render "repositories/coverage_run_growth" -%>
       <% end %>
     <% end %>

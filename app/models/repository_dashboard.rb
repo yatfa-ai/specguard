@@ -1045,6 +1045,10 @@ class RepositoryDashboard
       # The declared-layer MIX against the same previous run — the "Declared layers" row's delta
       # line. The gate is `LayerRunGrowth`'s own and runs before any read of the previous run's mix.
       @layer_run_growth = LayerRunGrowth.for(@latest_test_run, @previous_test_run)
+      # How the STORED COVERAGE moved against the same previous run — the "Coverage of this run"
+      # panel's "Since" line. Gated on `@coverage` as well: a latest run with no report renders no
+      # coverage section at all, so the growth read (two report lookups) is never issued for it.
+      @coverage_run_growth = CoverageRunGrowth.for(@latest_test_run, @previous_test_run) if @coverage
       # And the TIME each layer accounts for against the same previous run — the "Time by declared
       # layer" row's delta line. Same gate, same two runs already in memory; the figures are the
       # `layer_durations` that ride the aggregate `LayerRunGrowth` has just read, so no further query.

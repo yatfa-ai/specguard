@@ -1,0 +1,31 @@
+<%# == HOW THE STORED COVERAGE MOVED SINCE THE PREVIOUS RUN (`CoverageRunGrowth`, the object
+        `GET /api/v1/repository` serves as `coverage_run_growth`). The comparand is named exactly
+        as `#layer-run-growth` names its own: the previous run's linked sha, the branch it was
+        drawn from and "(asked for)" under an honoured `?compare_to=`.
+
+        Operands and their signed difference only — no percentage and no good/bad tone: a report
+        over more files can lower a ratio while covering more lines, so `delta_tag` is `:info`
+        (`:flat` for a measured zero), never good/bad.
+
+        Rendered only when the dashboard built the object, i.e. a previous run exists AND the
+        latest run carries a report. `latest_unreported` and `neither_reported` are therefore
+        unreachable here (the section itself does not render without a latest report) and are
+        deliberately not worded. No previous run: nothing. %>
+<% growth = @coverage_run_growth %>
+<% if growth&.comparable? %>
+  <% covered = growth.rows[:lines_covered] %>
+  <% relevant = growth.rows[:lines_relevant] %>
+  <% branches = growth.rows[:branches_covered] %>
+  <% branch_total = growth.rows[:branches_total] %>
+  <p class="text-xs text-app-content-secondary" id="coverage-run-growth">Since <span class="font-mono"><%= link_to @previous_test_run.commit_sha.first(7),
+              drill_down_path(@repository, commit_sha: @previous_test_run.commit_sha, anchor: "summary"), class: "rc-link" %></span> on <%= comparison_basis_branch %><%= " (asked for)" if compare_to_active? %>:
+    Lines covered <%= delta_tag(covered.change_label, tone: covered.change.zero? ? :flat : :info) %>
+    (of relevant <%= delta_tag(relevant.change_label, tone: relevant.change.zero? ? :flat : :info) %>)<% if branches.change.nil? %>; branches: not reported on one side<% else %>; branches covered <%= delta_tag(branches.change_label, tone: branches.change.zero? ? :flat : :info) %>
+    (of total <%= delta_tag(branch_total.change_label, tone: branch_total.change.zero? ? :flat : :info) %>)<% end %>.
+    <% unless growth.same_source_set? %>
+      The two reports measured different source sets, so this is the difference of two different measurements, not a change in the same files.
+    <% end %>
+  </p>
+<% elsif growth&.state == :previous_unreported %>
+  <p class="text-xs text-app-content-secondary" id="coverage-run-growth">The previous run on <%= comparison_basis_branch %><%= " (asked for)" if compare_to_active? %> has no coverage report, so there is no movement to read.</p>
+<% end %>

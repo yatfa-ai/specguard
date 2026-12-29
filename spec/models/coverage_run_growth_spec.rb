@@ -107,6 +107,24 @@ RSpec.describe CoverageRunGrowth do
     end
   end
 
+  describe "Row#change_label" do
+    # @intent: { entity: "CoverageRunGrowth::Row", action: "word a signed change", behavior: "a rise reads +N, a fall reads with a true minus, a measured zero reads ±0 and an unmeasured branch pair reads nil", layer: "unit" }
+    it "spells the movement the way LayerRunGrowth does and never words an unmeasured one" do
+      report(previous_run, [file("a.rb", 100, 50), file("b.rb", 10, 9)])
+      report(latest_run, [file("a.rb", 100, 50), file("b.rb", 10, 4)])
+      rows = growth.rows
+
+      expect(rows[:lines_relevant].change_label).to eq("±0")
+      expect(rows[:lines_covered].change_label).to eq("−5")
+      expect(rows[:branches_covered].change).to be_nil
+      expect(rows[:branches_covered].change_label).to be_nil
+
+      CoverageReport.find_by!(test_run: latest_run).destroy!
+      report(latest_run, [file("a.rb", 2100, 50), file("b.rb", 10, 9)])
+      expect(growth.rows[:lines_relevant].change_label).to eq("+2,000")
+    end
+  end
+
   describe "reads" do
     # @intent: { entity: "CoverageRunGrowth", action: "read only the two reports", behavior: "building the comparison issues exactly one report lookup per run", layer: "unit" }
     it "reads each run's totals once" do
