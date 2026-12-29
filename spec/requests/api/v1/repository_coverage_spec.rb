@@ -81,7 +81,7 @@ RSpec.describe "GET /api/v1/repository — latest_run.coverage", type: :request 
 
       block = coverage
 
-      expect(block["totals"]).to eq(accepted.except("test_run_id", "coverage_report_id"))
+      expect(block["totals"]).to eq(accepted.except("test_run_id", "coverage_report_id", "repository"))
       expect(block.keys).to contain_exactly("received_at", "commit_sha", "totals", "directories",
                                         "files")
       expect(block["commit_sha"]).to eq("feedfacecafebabe")

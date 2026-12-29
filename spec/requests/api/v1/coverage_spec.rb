@@ -68,6 +68,7 @@ RSpec.describe "POST /api/v1/coverage", type: :request do
       expect(response.parsed_body).to eq(
         "test_run_id" => test_run.id,
         "coverage_report_id" => CoverageReport.last.id,
+        "repository" => repository.github_full_name,
         "files" => 1,
         "lines_relevant" => 3,
         "lines_covered" => 2,
@@ -144,6 +145,7 @@ RSpec.describe "POST /api/v1/coverage", type: :request do
       expect(response.parsed_body).to eq(
         "test_run_id" => test_run.id,
         "coverage_report_id" => CoverageReport.last.id,
+        "repository" => repository.github_full_name,
         "files" => 0,
         "lines_relevant" => 0,
         "lines_covered" => 0,

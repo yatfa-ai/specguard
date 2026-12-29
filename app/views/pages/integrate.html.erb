@@ -1255,10 +1255,11 @@ specguard-lint: checked 3 @intent annotations, 1 malformed</pre>
         <%= render UI::TableComponent.new(columns: ["Status", "Body", "Meaning"]) do %>
           <tr>
             <td class="px-3 py-2 font-mono text-xs text-app-content">202</td>
-            <td class="px-3 py-2 font-mono text-xs text-app-content-secondary break-all">{"test_run_id":…,"coverage_report_id":…,"files":2,"lines_relevant":7,"lines_covered":6,"branches_total":2,"branches_covered":1}</td>
+            <td class="px-3 py-2 font-mono text-xs text-app-content-secondary break-all">{"test_run_id":…,"coverage_report_id":…,"repository":"acme/api","files":2,"lines_relevant":7,"lines_covered":6,"branches_total":2,"branches_covered":1}</td>
             <td class="px-3 py-2 text-app-content-secondary">
-              Stored. The five counts are read back off what was stored, summed over the report's
-              files. <code>branches_total</code> and <code>branches_covered</code> are
+              Stored. <code>repository</code> names the repository the report was stored on
+              (<code>owner/name</code>). The five counts are read back off what was stored, summed
+              over the report's files. <code>branches_total</code> and <code>branches_covered</code> are
               <code>null</code> when no file carried branch data — "no branches reported" is not
               zero branches covered.
             </td>
