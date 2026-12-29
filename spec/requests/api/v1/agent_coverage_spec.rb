@@ -133,6 +133,7 @@ RSpec.describe "POST /api/v1/repositories/:repository_id/coverage — the agent 
            headers: { "Content-Type" => "application/json" }.merge(bearer(key.raw_token))
 
       expect(response).to have_http_status(:bad_request)
+      expect(response.parsed_body).to include("error" => "bad_request", "reason" => "repository_required")
       message = response.parsed_body["details"].join
       expect(message).to include(repository.github_full_name, second.github_full_name)
       expect(message).to include("repositories/<owner/name>/coverage")

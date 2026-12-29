@@ -407,7 +407,9 @@ class Api::BaseController < ActionController::API
   def authorize_agent_run_write!(route:, verb:)
     if request.path_parameters[:repository_id].blank?
       @current_repository = sole_agent_repository
-      return render_bad_request(unnamed_agent_repository_message(route, verb)) if @current_repository.nil?
+      if @current_repository.nil?
+        return render_bad_request(unnamed_agent_repository_message(route, verb), reason: "repository_required")
+      end
     end
 
     current_repository(:runs_ingest)
@@ -600,12 +602,18 @@ class Api::BaseController < ActionController::API
 
   # `details` carries every validation failure; `message` repeats the first so a client that reads
   # only the two conventional keys still learns which spec is at fault.
-  def render_bad_request(details)
+  #
+  # `reason` is the machine-readable cause, present ONLY when given — the same slot
+  # `render_unauthorized` and the 403 bodies carry — so a client can tell a setup refusal from a
+  # payload verdict. Callers that pass none keep a body with no `reason` key at all.
+  def render_bad_request(details, reason: nil)
     details = Array(details)
 
-    render json: { error: "bad_request",
-                   message: details.first || "The request could not be understood.",
-                   details: details },
-           status: :bad_request
+    body = { error: "bad_request",
+             message: details.first || "The request could not be understood.",
+             details: details }
+    body[:reason] = reason if reason
+
+    render json: body, status: :bad_request
   end
 end
