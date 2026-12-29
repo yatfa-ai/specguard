@@ -62,6 +62,7 @@ RSpec.describe "POST /api/v1/repositories/:repository_id/ingest — the agent cr
       expect { agent_ingest({ specs: [] }) }.to change(IngestRejection, :count).by(1)
 
       expect(response).to have_http_status(:bad_request)
+      expect(response.parsed_body).not_to have_key("reason")
       expect(IngestRejection.sole.repository).to eq(repository)
       expect(TestRun.count).to eq(0)
     end
@@ -178,6 +179,7 @@ RSpec.describe "POST /api/v1/repositories/:repository_id/ingest — the agent cr
         agent_ingest(ingest_payload, key: several_key, path: "/api/v1/ingest")
 
         expect(response).to have_http_status(:bad_request)
+        expect(response.parsed_body).to include("error" => "bad_request", "reason" => "repository_required")
         message = response.parsed_body["message"]
         expect(message).to include(repository.github_full_name, second.github_full_name)
         expect(message).to include("/api/v1/repositories/<owner/name>/ingest")
