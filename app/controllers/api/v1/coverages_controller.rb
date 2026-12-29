@@ -95,7 +95,8 @@ class Api::V1::CoveragesController < Api::BaseController
     # branches covered.
     render json: {
       test_run_id: test_run.id,
-      coverage_report_id: report.id
+      coverage_report_id: report.id,
+      repository: current_repository.github_full_name
     }.merge(report.totals), status: :accepted
   end
 

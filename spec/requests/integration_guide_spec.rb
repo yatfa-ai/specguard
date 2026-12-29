@@ -191,6 +191,7 @@ RSpec.describe "The public integration guide", type: :request do
         "branches_total" => 2, "branches_covered" => 1
       )
       expect(response.parsed_body).to have_key("coverage_report_id")
+      expect(response.parsed_body).to have_key("repository")
     end
 
     # @intent: {"entity": "POST /api/v1/coverage", "action": "refuse coverage before ingest", "behavior": "posting the published coverage example with no ingested run answers 404 not_found, as the page's table says", "layer": "request"}

@@ -61,6 +61,7 @@ RSpec.describe "POST /api/v1/repositories/:repository_id/coverage — the agent 
 
       expect(response).to have_http_status(:accepted)
       expect(CoverageReport.last.test_run).to eq(second_run)
+      expect(response.parsed_body["repository"]).to eq("acme/second")
     end
 
     # @intent: { entity: "AgentApiKey", action: "refuse a run that was never ingested", behavior: "a report naming an unknown commit is refused with not_found and no TestRun is fabricated", layer: "request" }
@@ -105,6 +106,7 @@ RSpec.describe "POST /api/v1/repositories/:repository_id/coverage — the agent 
 
       expect(response).to have_http_status(:accepted)
       expect(CoverageReport.sole.repository).to eq(repository)
+      expect(response.parsed_body["repository"]).to eq(repository.github_full_name)
     end
 
     # @intent: { entity: "AgentApiKey", action: "withhold coverage from a sole-repository key lacking the right", behavior: "an sga_ key covering one repository without runs.ingest is refused 403 naming runs.ingest at the segment-less coverage route", layer: "request" }
