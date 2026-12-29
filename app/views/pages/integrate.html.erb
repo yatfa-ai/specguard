@@ -1411,13 +1411,15 @@ specguard-lint: checked 3 @intent annotations, 1 malformed</pre>
         is already reporting runs is already configured for its repository-level reads.
       </p>
       <p class="text-sm text-app-content-secondary">
-        Which key a tool needs depends on what it does, and SpecGuard decides from the token's
-        prefix: <code>SPECGUARD_API_KEY</code> (<code>sgk_…</code>) is one repository's CI key;
-        <code>SPECGUARD_AGENT_API_KEY</code> (<code>sga_…</code>) is a key with an explicit set of
-        granted repositories and permissions, which speaks for nobody — the one to give an automated
-        agent, and the one the bridge prefers wherever a tool answers either it or a person key;
-        <code>SPECGUARD_USER_API_KEY</code> (<code>sgu_…</code>) is a person's key. Set only the
-        ones your tools need; each tool names what it needs, and what is missing, when it is called.
+        The bridge reads <code>SPECGUARD_ENDPOINT</code> and one <code>SPECGUARD_API_KEY</code>.
+        The key can be of any kind — <code>sgk_…</code> (one repository's CI key),
+        <code>sga_…</code> (an agent key with an explicit set of granted repositories and
+        permissions) or <code>sgu_…</code> (a person's key) — and the bridge recognises which it is
+        from its prefix. Each tool names what it needs, and what is missing, when it is called; what
+        a tool may do is decided by the key's rights, not by the variable it sits in, so a
+        repository key that calls an administration tool is refused with a message naming the right
+        it lacks. <code>SPECGUARD_AGENT_API_KEY</code> and <code>SPECGUARD_USER_API_KEY</code> are
+        still honoured: the same key works under either name.
         <code>SPECGUARD_TIMEOUT_MS</code> (default <code>30000</code>) bounds how long a call to
         SpecGuard may take, and <code>SPECGUARD_LINT_COMMAND</code> selects the linter client.
       </p>
@@ -1430,10 +1432,19 @@ specguard-lint: checked 3 @intent annotations, 1 malformed</pre>
       <div class="space-y-2" data-controller="copy-text">
         <p class="section-label text-app-content-secondary">Register it with your agent</p>
         <p class="text-sm text-app-content-secondary">
-          Keep the key slot you hold and delete the other: <code>sgk_…</code> for one repository's
-          reads, <code>sga_…</code> for an agent that works across a granted set.
+          Two variables, one key: put whichever key you hold in <code>SPECGUARD_API_KEY</code> —
+          <code>sgk_…</code>, <code>sga_…</code> or <code>sgu_…</code> all work. When the key
+          reaches a single repository, no repository id is needed.
         </p>
         <%= render UI::CopyableCodeComponent.new(multiline: true) do %><%= integration_guide_mcp_config_snippet(endpoint) %><% end %>
+        <p class="text-sm text-app-content-secondary" id="mcp-setup-example">
+          Then ask your agent <strong class="text-app-content">Which tests are slowest?</strong> It
+          calls <code>get_repository_overview</code> with no arguments, and the answer is
+          <code>latest_run.slowest_examples</code>, whose <code>rows</code> each carry
+          <code>file_path</code>, <code>line_number</code> and <code>duration_seconds</code>. When the
+          key reaches several repositories, the answer lists their names and you pass one as
+          <code>repository</code>.
+        </p>
       </div>
 
       <div class="space-y-4">

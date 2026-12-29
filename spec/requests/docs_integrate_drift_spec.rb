@@ -379,7 +379,7 @@ RSpec.describe "docs/integrate drift against the client gem", type: :request do
   # gaining or dropping a tool does NOT redden this suite by itself. Whoever bumps the pinned
   # version must re-read the bridge README's environment-variable table (`npm pack
   # specguard-mcp@<version>`, then `package/README.md`) and reconcile this list and the #mcp panel.
-  MCP_BRIDGE_VERSION = "0.1.39"
+  MCP_BRIDGE_VERSION = "0.1.64"
   MCP_BRIDGE_TOOLS = %w[
     get_repository_overview near_duplicate_clusters find_tests_near_behavior
     lint_intent_annotations get_intent_schema get_server_version
@@ -437,6 +437,34 @@ RSpec.describe "docs/integrate drift against the client gem", type: :request do
           "add_repository needs a person's sgu_ key only — #{reread}"
     expect(credential.call("get_intent_schema")).to include("no key"),
           "get_intent_schema sends no key — #{reread}"
+  end
+
+  # @intent: {"entity": "GET /docs/integrate", "action": "document the one-variable MCP bridge setup", "behavior": "the #mcp registration config carries SPECGUARD_ENDPOINT, exactly one API-key variable (SPECGUARD_API_KEY) and the lint command, and the panel prose says one key of any kind is recognised from its prefix, that the two older variable names are still honoured, and no longer tells the reader to keep one key slot and delete another", "layer": "request"}
+  it "presents the #mcp registration as SPECGUARD_ENDPOINT plus one SPECGUARD_API_KEY of any kind" do
+    get integration_guide_path
+    panel = Capybara.string(response.body).find(:css, "#mcp")
+    text = panel.text.squish
+
+    config_text = panel.all(:css, "code").map(&:text).find { |code| code.include?("mcpServers") }
+    expect(config_text).to be_present, "the #mcp panel carries no MCP registration config"
+    env = JSON.parse(config_text).dig("mcpServers", "specguard", "env")
+    expect(env.keys).to match_array(%w[SPECGUARD_ENDPOINT SPECGUARD_API_KEY SPECGUARD_LINT_COMMAND]),
+          "the registration config's env must carry the endpoint, one API-key variable and the lint command"
+
+    expect(text).not_to include("Keep the key slot you hold")
+    expect(text).not_to include("Set only the ones your tools need")
+    expect(text).to include("any kind").and(include("recognises which it is from its prefix"))
+    expect(text).to include("the same key works under either name")
+  end
+
+  # @intent: {"entity": "GET /docs/integrate", "action": "show a worked question in the #mcp panel", "behavior": "the #mcp panel answers 'Which tests are slowest?' with get_repository_overview and latest_run.slowest_examples, naming the row fields file_path, line_number and duration_seconds that the overview serves", "layer": "request"}
+  it "answers 'Which tests are slowest?' in the #mcp panel with the slowest_examples row fields" do
+    get integration_guide_path
+    example = Capybara.string(response.body).find(:css, "#mcp #mcp-setup-example").text.squish
+
+    expect(example).to include("Which tests are slowest?")
+    expect(example).to include("get_repository_overview").and(include("latest_run.slowest_examples"))
+    %w[file_path line_number duration_seconds].each { |field| expect(example).to include(field) }
   end
 
   # @intent: {"entity": "GET /docs/integrate", "action": "describe the find_tests_near_behavior tool in the #mcp panel", "behavior": "the find_tests_near_behavior row presents the tool as a ranked read that is not a coverage verdict and never as a way to check whether something is already tested, matching the tool's own description, the bridge README and NearProbe, which all disclaim that verdict", "layer": "request"}
