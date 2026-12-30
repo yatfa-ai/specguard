@@ -267,6 +267,70 @@ RSpec.describe "The public integration guide", type: :request do
     end
   end
 
+  # The one 400 that is a setup refusal rather than a payload verdict. The page prints its `reason`
+  # in the ingest row and the coverage row of the error table; what is held here is that the string
+  # the page prints is the string the live endpoints answer, read off the rendered page and off the
+  # response rather than retyped in this file.
+  describe "the repository_required 400 the error table documents" do
+    let(:person) { create_user(github_uid: "9301", github_handle: "guide-agent-owner") }
+    let(:first_repository) { create_repository(user: person, github_full_name: "acme/guide-first") }
+    let(:second_repository) { create_repository(user: person, github_full_name: "acme/guide-second") }
+    let(:several_key) do
+      create_agent_api_key(user: person, repositories: [first_repository, second_repository],
+                           permissions: [RepositoryMembership::RUNS_INGEST])
+    end
+    let(:agent_headers) { { "Content-Type" => "application/json" }.merge(bearer(several_key.raw_token)) }
+
+    before do
+      get integration_guide_path
+      @page = Capybara.string(response.body)
+      @page_html = response.body
+      @ingest_example = published_payload
+      @coverage_example = JSON.parse(
+        @page.find(:css, "##{IntegrationGuideHelper::COVERAGE_EXAMPLE_PAYLOAD_ELEMENT_ID} code").text
+      )
+    end
+
+    # The reasons the page prints, one per row that documents it: the `reason: "…"` prose and the
+    # second body shape in the Body column.
+    def printed_reasons
+      @page.text.scan(/reason: "([a-z_]+)"/).flatten.select { |reason| reason.include?("repository") }
+    end
+
+    # @intent: {"entity": "GET /docs/integrate", "action": "document repository_required refusal", "behavior": "the page names the repository_required reason and SPECGUARD_REPOSITORY_ID as the next step in both the ingest and the coverage 400 rows, printing the controller's own constant", "layer": "request"}
+    it "prints the controller's reason and the next step in the ingest and the coverage rows" do
+      reason = Api::BaseController::REPOSITORY_REQUIRED_REASON
+      rows = @page.all(:css, "tr").select { |row| row.text.include?(%(reason: "#{reason}")) }
+
+      expect(rows.size).to eq(2), "expected the ingest and the coverage 400 rows to print the reason"
+      rows.each do |row|
+        expect(row.text).to include("SPECGUARD_REPOSITORY_ID")
+        expect(row.text).to include(%("reason":"#{reason}"))
+      end
+      expect(@page_html).to include("/api/v1/ingest").and include("/api/v1/coverage")
+    end
+
+    # @intent: {"entity": "POST /api/v1/ingest", "action": "refuse an unnamed repository", "behavior": "an sga_ key reaching two repositories posting the published ingest example with none named answers 400 whose reason equals the string the page prints", "layer": "request"}
+    it "answers the ingest 400 with the reason the page prints" do
+      post "/api/v1/ingest", params: @ingest_example.to_json, headers: agent_headers
+
+      expect(response).to have_http_status(:bad_request)
+      expect(printed_reasons).not_to be_empty
+      expect(printed_reasons.uniq).to eq([response.parsed_body.fetch("reason")])
+      expect(TestRun.count).to eq(0)
+    end
+
+    # @intent: {"entity": "POST /api/v1/coverage", "action": "refuse an unnamed repository", "behavior": "an sga_ key reaching two repositories posting the published coverage example with none named answers 400 whose reason equals the string the page prints", "layer": "request"}
+    it "answers the coverage 400 with the reason the page prints" do
+      post "/api/v1/coverage", params: @coverage_example.to_json, headers: agent_headers
+
+      expect(response).to have_http_status(:bad_request)
+      expect(printed_reasons).not_to be_empty
+      expect(printed_reasons.uniq).to eq([response.parsed_body.fetch("reason")])
+      expect(CoverageReport.count).to eq(0)
+    end
+  end
+
   describe "what the page must not stop saying" do
     before { get integration_guide_path }
 

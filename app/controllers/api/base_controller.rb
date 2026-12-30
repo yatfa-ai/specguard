@@ -388,6 +388,11 @@ class Api::BaseController < ActionController::API
   # HOW MANY NAMES THE "NAME THE REPOSITORY" REFUSAL LISTS before it says "and N more".
   AGENT_REPOSITORY_LISTING_CAP = 20
 
+  # THE `reason` OF THAT REFUSAL, the machine-readable cause a client branches on to tell this one
+  # 400 (a setup refusal: nothing was read) from every payload verdict. One definition, because
+  # `/docs/integrate` prints it and a literal retyped there could drift from what this renders.
+  REPOSITORY_REQUIRED_REASON = "repository_required"
+
   # THE SHARED GATE OF THE TWO RUN-WRITE ROUTES (`POST /api/v1/ingest`, `POST /api/v1/coverage`)
   # under an `sga_` credential, run before the body is read. `route` is the path suffix of the
   # repository-bearing form (`"ingest"`, `"coverage"`), `verb` the sentence's object.
@@ -408,7 +413,7 @@ class Api::BaseController < ActionController::API
     if request.path_parameters[:repository_id].blank?
       @current_repository = sole_agent_repository
       if @current_repository.nil?
-        return render_bad_request(unnamed_agent_repository_message(route, verb), reason: "repository_required")
+        return render_bad_request(unnamed_agent_repository_message(route, verb), reason: REPOSITORY_REQUIRED_REASON)
       end
     end
 

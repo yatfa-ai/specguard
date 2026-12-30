@@ -1005,9 +1005,16 @@ specguard-lint: checked 3 @intent annotations, 1 malformed</pre>
           </tr>
           <tr>
             <td class="px-3 py-2 font-mono text-xs text-app-content">400</td>
-            <td class="px-3 py-2 font-mono text-xs text-app-content-secondary break-all">{"error":"bad_request","message":"…","details":["…"]}</td>
+            <td class="px-3 py-2 font-mono text-xs text-app-content-secondary break-all">{"error":"bad_request","message":"…","details":["…"]}<br>or<br>{"error":"bad_request","reason":"<%= Api::BaseController::REPOSITORY_REQUIRED_REASON %>","message":"…","details":["…"]}</td>
             <td class="px-3 py-2 text-app-content-secondary">
-              Refused, and nothing was stored. <code>details</code> carries
+              <strong class="text-app-content">One 400 is not a verdict on your payload.</strong> The
+              second body shape, the one carrying <code>reason: "<%= Api::BaseController::REPOSITORY_REQUIRED_REASON %>"</code>,
+              means an <code>sga_</code> agent key that reaches several repositories was used and none
+              was named. <code>message</code> lists their names. Nothing was read, so there is nothing
+              to fix in the payload: set <code>SPECGUARD_REPOSITORY_ID</code> (<code>owner/name</code>
+              or the numeric id) or use the repository-scoped route, and retry. Every other 400, the
+              ones with no <code>reason</code>, stays permanent until the payload is fixed.
+              Otherwise: refused, and nothing was stored. <code>details</code> carries
               <strong class="text-app-content">every</strong> failure found, not just the first —
               <code>message</code> repeats the first one. A single bad example can produce several
               entries, because each field is validated on its own. One refusal narrows that list:
@@ -1266,11 +1273,15 @@ specguard-lint: checked 3 @intent annotations, 1 malformed</pre>
           </tr>
           <tr>
             <td class="px-3 py-2 font-mono text-xs text-app-content">400</td>
-            <td class="px-3 py-2 font-mono text-xs text-app-content-secondary break-all">{"error":"bad_request","message":"…","details":["…"]}</td>
+            <td class="px-3 py-2 font-mono text-xs text-app-content-secondary break-all">{"error":"bad_request","message":"…","details":["…"]}<br>or<br>{"error":"bad_request","reason":"<%= Api::BaseController::REPOSITORY_REQUIRED_REASON %>","message":"…","details":["…"]}</td>
             <td class="px-3 py-2 text-app-content-secondary">
               Refused, and nothing was stored. <code>details</code> lists every failure found, each
-              naming its location (<code>coverage["src/a.py"].lines[3]</code>). Also the answer to
-              an agent key that reaches several repositories and names none.
+              naming its location (<code>coverage["src/a.py"].lines[3]</code>). The exception is the
+              body carrying <code>reason: "<%= Api::BaseController::REPOSITORY_REQUIRED_REASON %>"</code>:
+              that is not a verdict on the report but an <code>sga_</code> agent key that reaches
+              several repositories and names none. <code>message</code> lists their names and nothing
+              was read, so set <code>SPECGUARD_REPOSITORY_ID</code> (<code>owner/name</code> or the
+              numeric id) or use the repository-scoped route, and retry.
             </td>
           </tr>
           <tr>
